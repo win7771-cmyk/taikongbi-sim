@@ -149,11 +149,15 @@ class RepoContractTest(unittest.TestCase):
         self.assertIn("https://win7771-cmyk.github.io/taikongbi-sim/", readme)
         self.assertIn("GitHub Actions", readme)
         pages = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
-        self.assertIn("deploy-pages", pages)
+        self.assertIn("peaceiris/actions-gh-pages", pages)
+        self.assertIn("publish_branch: gh-pages", pages)
+        self.assertNotIn("deploy-pages@", pages)
         refresh = (ROOT / ".github" / "workflows" / "refresh-market.yml").read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch", refresh)
         self.assertIn("yfinance", refresh)
         self.assertIn("refresh_market.py", refresh)
+        self.assertIn("peaceiris/actions-gh-pages", refresh)
+        self.assertNotIn("deploy-pages@", refresh)
 
     def test_site_assets_exist(self):
         for rel in (
