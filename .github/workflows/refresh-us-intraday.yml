@@ -1,0 +1,80 @@
+name: Refresh US intraday
+
+# Refreshes US quotes (latest price + option-chain IV) every 15 minutes while
+# US stocks trade, and publishes site/ to gh-pages. Cron is UTC; a guard step
+# (scripts/market_math.py us_refresh_due) skips runs outside trading hours, so
+# DST is handled in code, not here.
+#
+# Until 2026-12-07 02:00 UTC: regular session only, 09:30-16:00 ET
+#   (winter 22:30-05:00 Beijing, summer 21:30-04:00 Beijing) + 20 min after the close.
+# From Sunday 2026-12-06 21:00 ET (US_24H in market_math.py / pricing.js):
+#   23/5, Sun 21:00 ET -> Fri 20:00 ET, daily 20:00-21:00 ET pause
+#   (winter: Mon 10:00 -> Sat 09:00 Beijing, pause 09:00-10:00).
+# GitHub may start scheduled runs late (often 5-15+ min) or drop some under load.
+#
+# This job does not commit to main (that would add ~96 commits a day); main
+# keeps the 4-hourly full refresh, and gh-pages gets the newest US quotes.
+on:
+  schedule:
+    - cron: "*/15 * * * 1-5"
+    - cron: "*/15 0-1 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gh-pages
+  cancel-in-progress: false
+
+jobs:
+  refresh-us:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Is the US market trading?
+        id: guard
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "due=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          python3 -c "
+          import sys; sys.path.insert(0, 'scripts')
+          from datetime import datetime, timezone
+          import market_math
+          print('due=' + ('true' if market_math.us_refresh_due(datetime.now(timezone.utc)) else 'false'))
+          " >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+
+      - name: Set up Python
+        if: steps.guard.outputs.due == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install yfinance
+        if: steps.guard.outputs.due == 'true'
+        run: pip install -r requirements.txt
+
+      - name: Refresh US quotes
+        if: steps.guard.outputs.due == 'true'
+        run: python scripts/refresh_market.py --markets US
+
+      - name: Publish site/ to gh-pages
+        if: steps.guard.outputs.due == 'true'
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: gh-pages
+          publish_dir: ./site
+          enable_jekyll: false
+          force_orphan: true
+          user_name: "github-actions[bot]"
+          user_email: "41898282+github-actions[bot]@users.noreply.github.com"
+          commit_message: "deploy: US intraday quotes"

@@ -327,3 +327,35 @@ console.log("sessions, movers, break-even ok");
 console.log("pricing ok");
 console.log("AAPL-style σ=24% 15-day premium = " + (rate15 * 100).toFixed(4) + "%");
 console.log("per 10,000 coins: premium " + (quote.premiumCents / 100).toFixed(2) + " fee " + (quote.feeCents / 100).toFixed(2));
+
+// ---- US 23/5 trading from Sunday 2026-12-06 21:00 ET ----
+(function () {
+  const T2 = require("../site/js/pricing.js");
+  const a = require("assert");
+  const at = (iso) => T2.marketSession("US", new Date(iso));
+  a.strictEqual(T2.US_24H.effective, "2026-12-07T02:00:00Z");
+  // Before the switch: Friday 2026-12-04 regular hours only.
+  a.strictEqual(at("2026-12-04T15:00:00Z").label, "交易中");
+  a.strictEqual(at("2026-12-04T22:00:00Z").label, "已收盘");
+  a.strictEqual(at("2026-12-07T01:59:00Z").label, "周末休市");
+  // After: Sunday 21:00 ET (Mon 10:00 Beijing) opens the night session.
+  let s = at("2026-12-07T02:00:00Z");
+  a.ok(s.open && s.label === "夜盘" && s.twentyThree);
+  a.strictEqual(at("2026-12-07T10:00:00Z").label, "盘前");   // 05:00 ET
+  a.strictEqual(at("2026-12-07T15:00:00Z").label, "盘中");   // 10:00 ET
+  a.strictEqual(at("2026-12-07T22:00:00Z").label, "盘后");   // 17:00 ET
+  s = at("2026-12-08T01:30:00Z");                             // 20:30 ET Monday
+  a.ok(!s.open && s.label === "暂停");
+  a.strictEqual(at("2026-12-08T02:30:00Z").label, "夜盘");   // 21:30 ET
+  a.strictEqual(at("2026-12-12T00:30:00Z").label, "盘后");   // Fri 19:30 ET
+  s = at("2026-12-12T01:30:00Z");                             // Fri 20:30 ET
+  a.ok(!s.open && s.label === "休市");
+  a.strictEqual(at("2026-12-12T12:00:00Z").label, "休市");   // Saturday
+  a.ok(at("2026-12-07T02:00:00Z").hours.indexOf("周一10:00–周六09:00") >= 0);
+  // Summer: pause 20:00-21:00 EDT = 00:00-01:00 UTC
+  a.strictEqual(at("2027-07-06T00:30:00Z").label, "暂停");
+  a.ok(at("2027-07-06T00:30:00Z").hours.indexOf("夏令时") >= 0);
+  // CN/HK unchanged
+  a.strictEqual(T2.marketSession("CN", new Date("2026-12-07T04:00:00Z")).label, "午间休市");
+  console.log("us 23/5 ok");
+})();

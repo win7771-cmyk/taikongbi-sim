@@ -141,6 +141,69 @@ class HistoryTrimTest(unittest.TestCase):
         self.assertEqual(out[-1]["close"], 11)
 
 
+class SessionTest(unittest.TestCase):
+    def utc(self, text):
+        from datetime import datetime, timezone
+
+        return datetime.strptime(text, "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+
+    def test_us_partial_bar_dropped_during_session(self):
+        rows = [{"date": "2026-12-03", "close": 100.0}, {"date": "2026-12-04", "close": 101.0}]
+        # 2026-12-04 15:00 UTC = 10:00 New York (EST): session running.
+        done, partial = market_math.split_partial(rows, "US", self.utc("2026-12-04 15:00"))
+        self.assertEqual([r["date"] for r in done], ["2026-12-03"])
+        self.assertEqual(partial["close"], 101.0)
+        self.assertTrue(market_math.session_info("US", self.utc("2026-12-04 15:00"))["in_session"])
+
+    def test_us_bar_kept_after_close(self):
+        rows = [{"date": "2026-12-03", "close": 100.0}, {"date": "2026-12-04", "close": 101.0}]
+        done, partial = market_math.split_partial(rows, "US", self.utc("2026-12-04 21:05"))
+        self.assertIsNone(partial)
+        self.assertEqual(len(done), 2)
+
+    def test_us_summer_session(self):
+        # 2026-07-06 13:45 UTC = 09:45 EDT
+        self.assertTrue(market_math.session_info("US", self.utc("2026-07-06 13:45"))["in_session"])
+        self.assertFalse(market_math.session_info("US", self.utc("2026-07-06 13:15"))["in_session"])
+
+    def test_cn_lunch_still_partial_and_after_close_kept(self):
+        rows = [{"date": "2026-12-03", "close": 10.0}, {"date": "2026-12-04", "close": 10.5}]
+        _, partial = market_math.split_partial(rows, "CN", self.utc("2026-12-04 04:00"))  # 12:00 Beijing
+        self.assertIsNotNone(partial)
+        _, partial = market_math.split_partial(rows, "CN", self.utc("2026-12-04 07:01"))  # 15:01 Beijing
+        self.assertIsNone(partial)
+
+    def test_weekend_keeps_friday_bar(self):
+        rows = [{"date": "2026-12-04", "close": 101.0}]
+        done, partial = market_math.split_partial(rows, "HK", self.utc("2026-12-05 03:00"))
+        self.assertIsNone(partial)
+        self.assertEqual(len(done), 1)
+
+
+class Us23x5Test(unittest.TestCase):
+    def utc(self, text):
+        from datetime import datetime, timezone
+
+        return datetime.strptime(text, "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+
+    def test_effective_date(self):
+        self.assertEqual(market_math.US_24H["effective"], "2026-12-07T02:00:00Z")
+        self.assertFalse(market_math.us_extended_open(self.utc("2026-12-07 01:59")))
+        self.assertTrue(market_math.us_extended_open(self.utc("2026-12-07 02:00")))
+
+    def test_window(self):
+        self.assertFalse(market_math.us_extended_open(self.utc("2026-12-08 01:30")))  # Mon 20:30 ET pause
+        self.assertTrue(market_math.us_extended_open(self.utc("2026-12-08 10:00")))   # Tue 05:00 ET
+        self.assertFalse(market_math.us_extended_open(self.utc("2026-12-12 01:30")))  # Fri 20:30 ET
+        self.assertFalse(market_math.us_extended_open(self.utc("2026-12-12 15:00")))  # Saturday
+
+    def test_refresh_due(self):
+        self.assertTrue(market_math.us_refresh_due(self.utc("2026-12-04 15:00")))   # regular, before switch
+        self.assertTrue(market_math.us_refresh_due(self.utc("2026-12-04 21:10")))   # grace after close
+        self.assertFalse(market_math.us_refresh_due(self.utc("2026-12-04 23:00")))  # before switch: no extended
+        self.assertTrue(market_math.us_refresh_due(self.utc("2026-12-09 23:00")))   # after switch: 盘后
+
+
 class RepoContractTest(unittest.TestCase):
     def test_banner_and_pages_url(self):
         html = (ROOT / "site" / "index.html").read_text(encoding="utf-8")
@@ -158,6 +221,11 @@ class RepoContractTest(unittest.TestCase):
         self.assertIn("refresh_market.py", refresh)
         self.assertIn("peaceiris/actions-gh-pages", refresh)
         self.assertNotIn("deploy-pages@", refresh)
+        intraday = (ROOT / ".github" / "workflows" / "refresh-us-intraday.yml").read_text(encoding="utf-8")
+        self.assertIn("--markets US", intraday)
+        self.assertIn("*/15", intraday)
+        self.assertIn("peaceiris/actions-gh-pages", intraday)
+        self.assertIn("workflow_dispatch", intraday)
 
     def test_individual_stocks_only(self):
         import json
