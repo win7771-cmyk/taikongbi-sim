@@ -209,6 +209,99 @@
     return results;
   }
 
+
+  // ---- round 3: movers, break-even, trading hours ----
+
+  function changePct(u) {
+    if (!u || !(u.price > 0) || !(u.prev_close > 0)) return null;
+    return (u.price - u.prev_close) / u.prev_close;
+  }
+
+  /** dir "up" = biggest gainers first, "down" = biggest losers first. */
+  function topMovers(list, n, dir) {
+    var rows = (list || []).filter(function (u) {
+      var c = changePct(u);
+      return c != null && (dir === "down" ? c < 0 : c > 0);
+    });
+    rows.sort(function (a, b) {
+      return dir === "down" ? changePct(a) - changePct(b) : changePct(b) - changePct(a);
+    });
+    return rows.slice(0, n);
+  }
+
+  /**
+   * Break-even including the 0.2% fee. totalCents / notionalCents is the
+   * move the stock needs by expiry before the trade earns back what was paid.
+   */
+  function breakEven(side, strike, notionalCents, totalCents) {
+    if (!(strike > 0) || !(notionalCents > 0)) return null;
+    var pct = totalCents / notionalCents;
+    var priceLevel = side === "call" ? strike * (1 + pct) : strike * (1 - pct);
+    return { pct: pct, price: priceLevel };
+  }
+
+  var SESSIONS = {
+    CN: { tz: "bj", parts: [[570, 690], [780, 900]], text: "9:30–11:30、13:00–15:00" },
+    HK: { tz: "bj", parts: [[570, 720], [780, 960]], text: "9:30–12:00、13:00–16:00" },
+    US: { tz: "et", parts: [[570, 960]] },
+  };
+
+  function nthSundayUtc(year, month, nth) {
+    var d = new Date(Date.UTC(year, month, 1));
+    var first = (7 - d.getUTCDay()) % 7 + 1;
+    return first + (nth - 1) * 7;
+  }
+
+  /** US Eastern daylight time: 2nd Sunday of March 07:00 UTC to 1st Sunday of November 06:00 UTC. */
+  function usDst(date) {
+    var y = date.getUTCFullYear();
+    var start = Date.UTC(y, 2, nthSundayUtc(y, 2, 2), 7);
+    var end = Date.UTC(y, 10, nthSundayUtc(y, 10, 1), 6);
+    var t = date.getTime();
+    return t >= start && t < end;
+  }
+
+  function wallClock(date, offsetHours) {
+    var d = new Date(date.getTime() + offsetHours * 3600000);
+    return { day: d.getUTCDay(), minutes: d.getUTCHours() * 60 + d.getUTCMinutes() };
+  }
+
+  /**
+   * Trading status for CN / HK / US at `date` (a Date; defaults to now).
+   * Hours are shown in Beijing time. Holidays are not modelled.
+   */
+  function marketSession(marketId, date) {
+    var now = date || new Date();
+    var cfg = SESSIONS[marketId];
+    if (!cfg) return null;
+    var hoursText = cfg.text;
+    var dst = false;
+    var offset = 8;
+    if (cfg.tz === "et") {
+      dst = usDst(now);
+      offset = dst ? -4 : -5;
+      hoursText = dst ? "21:30–次日04:00（夏令时）" : "22:30–次日05:00（冬令时）";
+    }
+    var wc = wallClock(now, offset);
+    var status;
+    if (wc.day === 0 || wc.day === 6) {
+      status = "weekend";
+    } else {
+      var p = cfg.parts;
+      var m = wc.minutes;
+      if (m < p[0][0]) status = "pre";
+      else if (m >= p[p.length - 1][1]) status = "closed";
+      else {
+        status = "lunch";
+        for (var i = 0; i < p.length; i++) {
+          if (m >= p[i][0] && m < p[i][1]) status = "open";
+        }
+      }
+    }
+    var labels = { open: "交易中", lunch: "午间休市", pre: "未开盘", closed: "已收盘", weekend: "周末休市" };
+    return { market: marketId, status: status, open: status === "open", label: labels[status], hours: hoursText, dst: dst };
+  }
+
   function createState() {
     var supply = coinsToCents(INITIAL_SUPPLY_COINS);
     var client = coinsToCents(INITIAL_CLIENT_COINS);
@@ -442,5 +535,10 @@
     filterUnderlyings: filterUnderlyings,
     refundPosition: refundPosition,
     refundDelisted: refundDelisted,
+    changePct: changePct,
+    topMovers: topMovers,
+    breakEven: breakEven,
+    usDst: usDst,
+    marketSession: marketSession,
   };
 });

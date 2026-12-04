@@ -270,6 +270,60 @@ assert.ok(ls.events[0].note.indexOf("假设涨 10%") !== -1 && ls.events[0].kind
 assert.ok(T.identityHolds(ls));
 console.log("1:1 coins, search, stock list, refunds ok");
 
+// ---- round 3: trading hours (Beijing time), movers, break-even ----
+const S = (m, iso) => T.marketSession(m, new Date(iso));
+// 2026-12-04 is a Friday. Beijing = UTC+8.
+assert.strictEqual(S("CN", "2026-12-04T01:29:00Z").status, "pre");      // 09:29
+assert.strictEqual(S("CN", "2026-12-04T01:30:00Z").status, "open");     // 09:30
+assert.strictEqual(S("CN", "2026-12-04T03:30:00Z").status, "lunch");    // 11:30
+assert.strictEqual(S("CN", "2026-12-04T05:00:00Z").status, "open");     // 13:00
+assert.strictEqual(S("CN", "2026-12-04T07:00:00Z").status, "closed");   // 15:00
+assert.strictEqual(S("HK", "2026-12-04T03:59:00Z").status, "open");     // 11:59
+assert.strictEqual(S("HK", "2026-12-04T04:30:00Z").status, "lunch");    // 12:30
+assert.strictEqual(S("HK", "2026-12-04T07:59:00Z").status, "open");     // 15:59
+assert.strictEqual(S("HK", "2026-12-04T08:00:00Z").status, "closed");   // 16:00
+assert.strictEqual(S("CN", "2026-12-05T02:00:00Z").status, "weekend");  // Saturday
+// US winter: 22:30–05:00 Beijing (EST). Friday 2026-12-04 22:30 Beijing = 14:30Z.
+assert.strictEqual(S("US", "2026-12-04T14:29:00Z").status, "pre");
+assert.strictEqual(S("US", "2026-12-04T14:30:00Z").status, "open");
+assert.strictEqual(S("US", "2026-12-04T20:59:00Z").status, "open");     // Sat 04:59 Beijing, still Fri in New York
+assert.strictEqual(S("US", "2026-12-04T21:00:00Z").status, "closed");
+assert.strictEqual(S("US", "2026-12-05T15:00:00Z").status, "weekend");
+assert.ok(/22:30/.test(S("US", "2026-12-04T15:00:00Z").hours));
+// US summer (EDT): 21:30–04:00 Beijing. 2026-07-06 (Mon) 21:30 Beijing = 13:30Z.
+assert.strictEqual(S("US", "2026-07-06T13:29:00Z").status, "pre");
+assert.strictEqual(S("US", "2026-07-06T13:30:00Z").status, "open");
+assert.strictEqual(S("US", "2026-07-06T20:00:00Z").status, "closed");
+assert.ok(/21:30/.test(S("US", "2026-07-06T15:00:00Z").hours));
+// DST switch 2026: starts Sun 2026-03-08 07:00Z, ends Sun 2026-11-01 06:00Z.
+assert.strictEqual(T.usDst(new Date("2026-03-08T06:59:00Z")), false);
+assert.strictEqual(T.usDst(new Date("2026-03-08T07:00:00Z")), true);
+assert.strictEqual(T.usDst(new Date("2026-11-01T05:59:00Z")), true);
+assert.strictEqual(T.usDst(new Date("2026-11-01T06:00:00Z")), false);
+assert.strictEqual(S("XX", "2026-12-04T02:00:00Z"), null);
+
+const mv = [
+  { symbol: "A", price: 110, prev_close: 100 },
+  { symbol: "B", price: 95, prev_close: 100 },
+  { symbol: "C", price: 103, prev_close: 100 },
+  { symbol: "D", price: 80, prev_close: 100 },
+  { symbol: "E", price: 100, prev_close: 100 },
+  { symbol: "F", price: 100 },
+];
+assert.deepStrictEqual(T.topMovers(mv, 5, "up").map((u) => u.symbol), ["A", "C"]);
+assert.deepStrictEqual(T.topMovers(mv, 1, "down").map((u) => u.symbol), ["D"]);
+approx(T.changePct(mv[0]), 0.1, 12);
+assert.strictEqual(T.changePct(mv[5]), null);
+
+// 10,000 notional, σ 24%, 15 days: premium 210.18 + fee 20.00 = 230.18 -> break-even 2.3018%
+const beq = T.quoteCents(0.24, 15, T.coinsToCents(10000));
+const be = T.breakEven("call", 1000, T.coinsToCents(10000), beq.totalCents);
+approx(be.pct, 0.023018, 12);
+approx(be.price, 1023.018, 9);
+approx(T.breakEven("put", 1000, T.coinsToCents(10000), beq.totalCents).price, 976.982, 9);
+assert.strictEqual(beq.feeCents, Math.round(0.002 * T.coinsToCents(10000)));
+console.log("sessions, movers, break-even ok");
+
 console.log("pricing ok");
 console.log("AAPL-style σ=24% 15-day premium = " + (rate15 * 100).toFixed(4) + "%");
 console.log("per 10,000 coins: premium " + (quote.premiumCents / 100).toFixed(2) + " fee " + (quote.feeCents / 100).toFixed(2));
