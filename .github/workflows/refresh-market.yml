@@ -6,25 +6,20 @@ on:
     - cron: "0 */4 * * 1-5"
   workflow_dispatch:
 
-# contents: write  — commit site/data/market.json back to main
-# pages / id-token — deploy that commit. A GITHUB_TOKEN push does not
-# trigger Deploy GitHub Pages, so this workflow deploys itself.
+# contents: write — commit site/data/market.json back to main and
+# publish site/ to the gh-pages branch. A GITHUB_TOKEN push does not
+# trigger other workflows, so this workflow publishes gh-pages itself.
 permissions:
   contents: write
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
+  group: gh-pages
   cancel-in-progress: false
 
 jobs:
   refresh:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    outputs:
-      changed: ${{ steps.commit.outputs.changed }}
-      sha: ${{ steps.commit.outputs.sha }}
     steps:
       - name: Checkout main
         uses: actions/checkout@v4
@@ -43,43 +38,29 @@ jobs:
       - name: Refresh market.json
         run: python scripts/refresh_market.py
 
-      - name: Commit and push
+      - name: Commit and push to main
         id: commit
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if git diff --quiet -- site/data/market.json; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           else
             git add site/data/market.json
             git commit -m "chore: refresh market.json"
             git push origin HEAD:main
             echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           fi
 
-  deploy:
-    needs: refresh
-    if: needs.refresh.outputs.changed == 'true'
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Checkout updated main
-        uses: actions/checkout@v4
+      - name: Publish site/ to gh-pages
+        if: steps.commit.outputs.changed == 'true'
+        uses: peaceiris/actions-gh-pages@v4
         with:
-          ref: ${{ needs.refresh.outputs.sha }}
-
-      - name: Configure Pages
-        uses: actions/configure-pages@v5
-
-      - name: Upload site
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
-
-      - name: Deploy
-        id: deployment
-        uses: actions/deploy-pages@v4
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: gh-pages
+          publish_dir: ./site
+          enable_jekyll: false
+          force_orphan: true
+          user_name: "github-actions[bot]"
+          user_email: "41898282+github-actions[bot]@users.noreply.github.com"
+          commit_message: "deploy: refresh market.json"

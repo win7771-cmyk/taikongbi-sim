@@ -6,16 +6,15 @@
 
 站点：**https://win7771-cmyk.github.io/taikongbi-sim/**
 
-## 一次性手动步骤
+## 发布方式
 
-Pages 的发布来源要设成 **GitHub Actions**（每个仓库做一次；已经是的话跳过）：
+GitHub Pages 从 **`gh-pages` 分支根目录**发布（Settings → Pages → Source：Deploy from a branch → `gh-pages` / `(root)`）。
 
-1. 打开 https://github.com/win7771-cmyk/taikongbi-sim/settings/pages
-2. **Build and deployment** → **Source** 选 **GitHub Actions**（不要选 Deploy from a branch）
-3. 把改动合并进 `main`。Actions 里 **Deploy GitHub Pages** 成功之后，上面的地址就能打开
-4. 手机浏览器打开后，可以「添加到主屏幕」
+- `gh-pages` 分支只放 `site/` 里的静态文件（`index.html`、`css/`、`js/`、`data/market.json`、`.nojekyll`），由 workflow 自动生成，不要手动改。
+- 改 `site/` 并推到 `main` 后，**Deploy GitHub Pages**（`.github/workflows/pages.yml`）用 `peaceiris/actions-gh-pages` 把 `site/` 推到 `gh-pages`。
+- 手机浏览器打开后，可以「添加到主屏幕」。
 
-定时刷新会把 `site/data/market.json` 提交回 `main`。Actions 自带的 `GITHUB_TOKEN` 推送不会再触发其它 workflow，所以 **Refresh market data** 在提交之后会自己再部署一次 Pages。
+定时刷新会把 `site/data/market.json` 提交回 `main`。Actions 自带的 `GITHUB_TOKEN` 推送不会再触发其它 workflow，所以 **Refresh market data** 在提交之后会自己把 `site/` 再推一次到 `gh-pages`。
 
 如果 `main` 开了分支保护、不让 GitHub Actions 直接推送，需要允许 `github-actions[bot]` 写入 `main`，否则行情文件不会更新。没有分支保护就不用改。
 
@@ -87,6 +86,6 @@ node tests/test_pricing.cjs
 
 ## 发布
 
-静态文件在 `site/`。推到 `main` 后，`.github/workflows/pages.yml` 把这个目录发布到 GitHub Pages。站点根就是 `site/` 的内容，所以页面里用相对路径 `data/market.json`，对应：
+静态文件在 `site/`。推到 `main` 后，`.github/workflows/pages.yml` 把这个目录推到 `gh-pages` 分支根目录，GitHub Pages 从那里发布。站点根就是 `site/` 的内容，所以页面里用相对路径 `data/market.json`，对应：
 
 https://win7771-cmyk.github.io/taikongbi-sim/data/market.json
