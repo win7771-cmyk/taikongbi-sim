@@ -656,3 +656,5 @@ main.has-dock { padding-bottom: 150px; }
   background: transparent;
   border: 1px solid rgba(226, 182, 87, 0.55);
 }
+.stamp button.link { flex: 0 0 auto; white-space: nowrap; }
+#market-stamp { min-width: 0; line-height: 1.45; }

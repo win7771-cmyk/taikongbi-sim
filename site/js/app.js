@@ -267,9 +267,7 @@
       var latest = live.map(function (u) { return u.price_time; }).sort().pop();
       var delayed = live.some(function (u) { return u.live_delayed; }) || id === "HK";
       var badge = delayed ? '<span class="live-badge delayed">延时</span>' : '<span class="live-badge">实时</span>';
-      var label = delayed ? "延时价" : "实时价";
-      var note = delayed ? " · 港股免费行情大约晚 15 分钟" : " · 约每 4 秒更新";
-      return badge + " " + label + " " + formatBjClock(latest, true) + " 北京时间" + note;
+      return badge + " " + formatBjClock(latest, true) + " 北京时间";
     }
     return "收盘价 " + esc(list[0] ? list[0].as_of : "") + " · 数据更新 " + formatBjClock(upd) + " 北京时间";
   }
