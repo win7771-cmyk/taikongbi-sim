@@ -204,6 +204,19 @@ class Us23x5Test(unittest.TestCase):
         self.assertTrue(market_math.us_refresh_due(self.utc("2026-12-09 23:00")))   # after switch: 盘后
 
 
+class MergeMarketTest(unittest.TestCase):
+    def test_newer_us_kept(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import merge_market
+
+        cur = {"market_updated_at": {"US": "2026-12-04T10:00:00Z", "CN": "2026-12-04T08:00:00Z"},
+               "underlyings": [{"symbol": "AAPL", "market": "US", "price": 1}, {"symbol": "X", "market": "CN", "price": 5}]}
+        pub = {"market_updated_at": {"US": "2026-12-04T15:00:00Z", "CN": "2026-12-04T06:00:00Z"},
+               "underlyings": [{"symbol": "AAPL", "market": "US", "price": 2}, {"symbol": "X", "market": "CN", "price": 4}]}
+        self.assertEqual(merge_market.merge(pub, cur), ["US"])
+        self.assertEqual([u["price"] for u in cur["underlyings"]], [2, 5])
+
+
 class RepoContractTest(unittest.TestCase):
     def test_banner_and_pages_url(self):
         html = (ROOT / "site" / "index.html").read_text(encoding="utf-8")

@@ -24,6 +24,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Keep newer published quotes (US intraday is published without a main commit)
+        run: |
+          git fetch --depth=1 origin gh-pages && git show origin/gh-pages:data/market.json > /tmp/published.json || true
+          python3 scripts/merge_market.py /tmp/published.json site/data/market.json
+
       - name: Publish site/ to gh-pages
         uses: peaceiris/actions-gh-pages@v4
         with:
