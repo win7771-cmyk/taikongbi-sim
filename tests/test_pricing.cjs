@@ -53,7 +53,6 @@ approx(T.nav(state), 0.01, 12);
 const opened = T.openPosition(state, {
   symbol: "AAPL",
   name: "苹果",
-  currency: "USD",
   side: "call",
   tenor: 15,
   notional_cents: notional,
@@ -187,6 +186,88 @@ const mtm = T.markCents(marked.position, 100, sigma, "2026-12-04");
 approx(mtm / notional, call / spot, 6);
 const intrinsic = T.markCents(marked.position, 110, sigma, "2026-12-19");
 assert.strictEqual(intrinsic, T.coinsToCents(1000));
+
+
+// ---- 1:1 太空币 prices, no FX ----
+const fs = require("fs");
+const path = require("path");
+assert.strictEqual(T.priceCoins(1000), 1000, "茅台 1000 RMB = 1000 太空币");
+assert.strictEqual(T.priceCoins(700), 700, "腾讯 700 HKD = 700 太空币");
+assert.strictEqual(T.priceCoins(500), 500, "NVDA 500 USD = 500 太空币");
+assert.strictEqual(T.formatPriceCoins(1507.27), "1,507.27");
+assert.strictEqual(T.formatPriceCoins(9.12), "9.120");
+assert.ok(!/[¥$]|HK\$/.test(T.formatPriceCoins(336)), "no currency symbol");
+assert.strictEqual(T.formatPriceCoins(0), "—");
+approx(T.sharesFor(T.coinsToCents(10000), 1000), 10, 12);
+approx(T.sharesFor(T.coinsToCents(7000), 700), 10, 12);
+// Same 太空币 notional and the same % move pay the same coins whatever the listing market.
+const hkPay = T.payoffCents("call", 700, 770, T.coinsToCents(7000));
+const usPay = T.payoffCents("call", 500, 550, T.coinsToCents(7000));
+assert.strictEqual(hkPay, usPay);
+assert.strictEqual(hkPay, T.coinsToCents(700));
+
+// ---- search ----
+const market = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "site", "data", "market.json"), "utf8"));
+const all = market.underlyings;
+function syms(q, m) { return T.filterUnderlyings(all, q, m).map((u) => u.symbol); }
+assert.ok(syms("台").includes("600519.SS"), "'台' finds 贵州茅台");
+assert.ok(syms("70").includes("0700.HK"), "'70' finds 0700.HK");
+assert.ok(syms("700").includes("0700.HK"));
+assert.ok(syms("dd").includes("PDD"), "'dd' finds PDD");
+assert.ok(syms("DD").includes("PDD"), "case-insensitive");
+assert.ok(syms("拼多多").includes("PDD"), "Chinese name for ADR");
+assert.ok(syms("pinduoduo").includes("PDD"));
+assert.ok(syms("nvidia").includes("NVDA"), "English name for US");
+assert.ok(syms("Apple").includes("AAPL"));
+assert.ok(syms("600519").includes("600519.SS"), "code without suffix");
+const hk = syms(".hk");
+assert.ok(hk.length >= 10 && hk.every((s) => s.endsWith(".HK")), "'.hk' finds HK stocks only");
+assert.ok(syms("中概").length >= 5 && syms("中概").every((s) => !s.includes(".")), "中概股 are US-listed");
+assert.deepStrictEqual(syms("", "ALL").length, all.length);
+assert.ok(syms("", "CN").every((s) => /\.(SS|SZ)$/.test(s)));
+assert.ok(syms("阿里", "HK").every((s) => s === "9988.HK"));
+assert.deepStrictEqual(syms("阿里").sort(), ["9988.HK", "BABA"].sort());
+assert.deepStrictEqual(syms("zzzz-no-such"), []);
+assert.ok(T.matchesQuery({ name: "腾讯控股", symbol: "0700.HK" }, " 腾 讯 "), "spaces ignored");
+
+// ---- stock list: individual stocks only ----
+["CN", "HK", "US"].forEach((m) => {
+  const n = all.filter((u) => u.market === m).length;
+  assert.ok(n >= 10 && n <= 15, m + " has " + n + " stocks");
+});
+all.forEach((u) => {
+  assert.ok(!/ETF|指数/i.test(u.name), "no ETF/index: " + u.name);
+  assert.ok(!/^(51|15|56|58)\d{4}\./.test(u.symbol), "no fund code: " + u.symbol);
+  assert.ok(!("currency" in u), "no currency field: " + u.symbol);
+});
+
+// ---- delisted ETF positions are refunded, ledger stays balanced ----
+const rs = T.createState();
+const etf = T.openPosition(rs, {
+  symbol: "510050.SS", name: "上证50ETF", side: "call", tenor: 15,
+  notional_cents: notional, strike: 2.9, sigma: 0.12, sigma_source: "rv",
+}, "2026-12-01T00:00:00Z", "2026-12-01");
+const live = T.openPosition(rs, {
+  symbol: "AAPL", name: "苹果", side: "put", tenor: 30,
+  notional_cents: notional, strike: 100, sigma: 0.24, sigma_source: "iv",
+}, "2026-12-01T00:00:00Z", "2026-12-01");
+const before = rs.client_cents;
+const supplyBefore = rs.supply_cents;
+const refunds = T.refundDelisted(rs, all, "2026-12-04T00:00:00Z");
+assert.strictEqual(refunds.length, 1);
+assert.strictEqual(refunds[0].position.symbol, "510050.SS");
+assert.strictEqual(rs.client_cents, before + etf.position.premium_cents);
+assert.strictEqual(rs.supply_cents, supplyBefore, "refund neither mints nor burns");
+assert.strictEqual(rs.escrow_cents, live.position.premium_cents);
+assert.ok(T.identityHolds(rs));
+assert.strictEqual(T.refundDelisted(rs, all, "2026-12-04T00:00:00Z").length, 0, "idempotent");
+const ls = T.createState();
+const lp = T.openPosition(ls, { symbol: "NVDA", name: "英伟达", side: "call", tenor: 15, notional_cents: notional, strike: 500, sigma: 0.5, sigma_source: "iv" }, "2026-12-04T00:00:00Z", "2026-12-04");
+const lr = T.settlePosition(ls, lp.position.id, 550, "2026-12-04", "2026-12-04T01:00:00Z", true, "测试结算（假设涨 10%）");
+assert.strictEqual(lr.payoff_cents, T.coinsToCents(1000));
+assert.ok(ls.events[0].note.indexOf("假设涨 10%") !== -1 && ls.events[0].kind === "mint");
+assert.ok(T.identityHolds(ls));
+console.log("1:1 coins, search, stock list, refunds ok");
 
 console.log("pricing ok");
 console.log("AAPL-style σ=24% 15-day premium = " + (rate15 * 100).toFixed(4) + "%");

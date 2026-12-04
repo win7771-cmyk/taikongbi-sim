@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Refresh site/data/market.json from Yahoo Finance via yfinance.
 
-US names (AAPL, NVDA, TSLA) use the ATM implied vol from option_chain when
-it looks usable. A-share ETFs and HK names, and any US name whose option
-chain fails, use 90-trading-day realized vol and are labeled as such.
+Individual stocks only (A股、港股、美股 incl. 中概股 ADRs); no ETFs or index
+options. US names use the ATM implied vol from option_chain when it looks
+usable. A-share and HK stocks, and any US name whose option chain fails, use
+90-trading-day realized vol and are labeled as such. Prices are local-market
+numbers used 1:1 as 太空币 (no FX conversion), so no currency is stored.
 
 Run from the repo root:
 
@@ -26,56 +28,55 @@ import market_math
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT = ROOT / "site" / "data" / "market.json"
 
+# Individual stocks only: no ETFs, no index options.
+# Prices are shown and settled 1:1 in 太空币 (no FX). `en` is a search alias;
+# `group` = "ADR" marks US-listed China ADRs (中概股).
 UNDERLYINGS = [
-    {
-        "symbol": "510050.SS",
-        "name": "上证50ETF",
-        "market": "CN",
-        "currency": "CNY",
-        "use_iv": False,
-    },
-    {
-        "symbol": "510300.SS",
-        "name": "沪深300ETF",
-        "market": "CN",
-        "currency": "CNY",
-        "use_iv": False,
-    },
-    {
-        "symbol": "0700.HK",
-        "name": "腾讯控股",
-        "market": "HK",
-        "currency": "HKD",
-        "use_iv": False,
-    },
-    {
-        "symbol": "9988.HK",
-        "name": "阿里巴巴",
-        "market": "HK",
-        "currency": "HKD",
-        "use_iv": False,
-    },
-    {
-        "symbol": "AAPL",
-        "name": "苹果",
-        "market": "US",
-        "currency": "USD",
-        "use_iv": True,
-    },
-    {
-        "symbol": "NVDA",
-        "name": "英伟达",
-        "market": "US",
-        "currency": "USD",
-        "use_iv": True,
-    },
-    {
-        "symbol": "TSLA",
-        "name": "特斯拉",
-        "market": "US",
-        "currency": "USD",
-        "use_iv": True,
-    },
+    {"symbol": "600519.SS", "name": "贵州茅台", "en": "Kweichow Moutai", "market": "CN", "use_iv": False},
+    {"symbol": "300750.SZ", "name": "宁德时代", "en": "CATL", "market": "CN", "use_iv": False},
+    {"symbol": "600036.SS", "name": "招商银行", "en": "China Merchants Bank", "market": "CN", "use_iv": False},
+    {"symbol": "002594.SZ", "name": "比亚迪", "en": "BYD", "market": "CN", "use_iv": False},
+    {"symbol": "601318.SS", "name": "中国平安", "en": "Ping An", "market": "CN", "use_iv": False},
+    {"symbol": "000858.SZ", "name": "五粮液", "en": "Wuliangye", "market": "CN", "use_iv": False},
+    {"symbol": "601899.SS", "name": "紫金矿业", "en": "Zijin Mining", "market": "CN", "use_iv": False},
+    {"symbol": "600900.SS", "name": "长江电力", "en": "Yangtze Power", "market": "CN", "use_iv": False},
+    {"symbol": "000333.SZ", "name": "美的集团", "en": "Midea", "market": "CN", "use_iv": False},
+    {"symbol": "601398.SS", "name": "工商银行", "en": "ICBC", "market": "CN", "use_iv": False},
+    {"symbol": "600276.SS", "name": "恒瑞医药", "en": "Hengrui", "market": "CN", "use_iv": False},
+    {"symbol": "002415.SZ", "name": "海康威视", "en": "Hikvision", "market": "CN", "use_iv": False},
+    {"symbol": "300059.SZ", "name": "东方财富", "en": "East Money", "market": "CN", "use_iv": False},
+    {"symbol": "688981.SS", "name": "中芯国际", "en": "SMIC", "market": "CN", "use_iv": False},
+    {"symbol": "601012.SS", "name": "隆基绿能", "en": "LONGi", "market": "CN", "use_iv": False},
+    {"symbol": "0700.HK", "name": "腾讯控股", "en": "Tencent", "market": "HK", "use_iv": False},
+    {"symbol": "9988.HK", "name": "阿里巴巴", "en": "Alibaba", "market": "HK", "use_iv": False},
+    {"symbol": "3690.HK", "name": "美团", "en": "Meituan", "market": "HK", "use_iv": False},
+    {"symbol": "1810.HK", "name": "小米集团", "en": "Xiaomi", "market": "HK", "use_iv": False},
+    {"symbol": "1211.HK", "name": "比亚迪股份", "en": "BYD", "market": "HK", "use_iv": False},
+    {"symbol": "9618.HK", "name": "京东集团", "en": "JD.com", "market": "HK", "use_iv": False},
+    {"symbol": "1299.HK", "name": "友邦保险", "en": "AIA", "market": "HK", "use_iv": False},
+    {"symbol": "0005.HK", "name": "汇丰控股", "en": "HSBC", "market": "HK", "use_iv": False},
+    {"symbol": "0941.HK", "name": "中国移动", "en": "China Mobile", "market": "HK", "use_iv": False},
+    {"symbol": "2318.HK", "name": "中国平安", "en": "Ping An", "market": "HK", "use_iv": False},
+    {"symbol": "9999.HK", "name": "网易", "en": "NetEase", "market": "HK", "use_iv": False},
+    {"symbol": "1024.HK", "name": "快手", "en": "Kuaishou", "market": "HK", "use_iv": False},
+    {"symbol": "0388.HK", "name": "香港交易所", "en": "HKEX", "market": "HK", "use_iv": False},
+    {"symbol": "9888.HK", "name": "百度集团", "en": "Baidu", "market": "HK", "use_iv": False},
+    {"symbol": "2015.HK", "name": "理想汽车", "en": "Li Auto", "market": "HK", "use_iv": False},
+    {"symbol": "AAPL", "name": "苹果", "en": "Apple", "market": "US", "use_iv": True},
+    {"symbol": "NVDA", "name": "英伟达", "en": "NVIDIA", "market": "US", "use_iv": True},
+    {"symbol": "TSLA", "name": "特斯拉", "en": "Tesla", "market": "US", "use_iv": True},
+    {"symbol": "MSFT", "name": "微软", "en": "Microsoft", "market": "US", "use_iv": True},
+    {"symbol": "AMZN", "name": "亚马逊", "en": "Amazon", "market": "US", "use_iv": True},
+    {"symbol": "META", "name": "Meta", "en": "Meta Platforms Facebook", "market": "US", "use_iv": True},
+    {"symbol": "GOOGL", "name": "谷歌", "en": "Alphabet Google", "market": "US", "use_iv": True},
+    {"symbol": "AMD", "name": "超威半导体", "en": "AMD Advanced Micro Devices", "market": "US", "use_iv": True},
+    {"symbol": "BABA", "name": "阿里巴巴", "en": "Alibaba", "market": "US", "use_iv": True, "group": "ADR"},
+    {"symbol": "PDD", "name": "拼多多", "en": "PDD Holdings Pinduoduo Temu", "market": "US", "use_iv": True, "group": "ADR"},
+    {"symbol": "JD", "name": "京东", "en": "JD.com", "market": "US", "use_iv": True, "group": "ADR"},
+    {"symbol": "BIDU", "name": "百度", "en": "Baidu", "market": "US", "use_iv": True, "group": "ADR"},
+    {"symbol": "NIO", "name": "蔚来", "en": "NIO", "market": "US", "use_iv": True, "group": "ADR"},
+    {"symbol": "LI", "name": "理想汽车", "en": "Li Auto", "market": "US", "use_iv": True, "group": "ADR"},
+    {"symbol": "XPEV", "name": "小鹏汽车", "en": "XPeng", "market": "US", "use_iv": True, "group": "ADR"},
 ]
 
 
@@ -256,8 +257,9 @@ def build_symbol(meta: dict, previous: dict | None) -> dict:
     payload = {
         "symbol": symbol,
         "name": meta["name"],
+        "en": meta.get("en", ""),
         "market": meta["market"],
-        "currency": meta["currency"],
+        "group": meta.get("group", ""),
         "price": round(price, 4),
         "prev_close": None if prev_close is None else round(prev_close, 4),
         "as_of": history[-1]["date"],

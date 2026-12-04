@@ -159,6 +159,32 @@ class RepoContractTest(unittest.TestCase):
         self.assertIn("peaceiris/actions-gh-pages", refresh)
         self.assertNotIn("deploy-pages@", refresh)
 
+    def test_individual_stocks_only(self):
+        import json
+        import refresh_market
+
+        data = json.loads((ROOT / "site" / "data" / "market.json").read_text(encoding="utf-8"))
+        for source in (refresh_market.UNDERLYINGS, data["underlyings"]):
+            symbols = [u["symbol"] for u in source]
+            self.assertEqual(len(symbols), len(set(symbols)))
+            for u in source:
+                self.assertNotIn("ETF", u["name"].upper())
+                self.assertNotIn("指数", u["name"])
+                self.assertNotIn("currency", u)
+                self.assertFalse(u["symbol"].split(".")[0].startswith(("51", "15", "56", "58")) and "." in u["symbol"])
+            for market in ("CN", "HK", "US"):
+                n = sum(1 for u in source if u["market"] == market)
+                self.assertGreaterEqual(n, 10, market)
+                self.assertLessEqual(n, 15, market)
+            adrs = {u["symbol"] for u in source if u.get("group") == "ADR"}
+            self.assertTrue({"BABA", "PDD", "JD", "BIDU", "NIO"} <= adrs)
+        self.assertEqual(
+            [u["symbol"] for u in refresh_market.UNDERLYINGS],
+            [u["symbol"] for u in data["underlyings"]],
+        )
+        for u in refresh_market.UNDERLYINGS:
+            self.assertEqual(u["use_iv"], u["market"] == "US", u["symbol"])
+
     def test_site_assets_exist(self):
         for rel in (
             "site/index.html",
@@ -167,6 +193,9 @@ class RepoContractTest(unittest.TestCase):
             "site/js/app.js",
             "site/data/market.json",
             "site/favicon.svg",
+            "site/coin.svg",
+            "site/coin-mini.svg",
+            "site/logo.svg",
         ):
             self.assertTrue((ROOT / rel).is_file(), rel)
 
