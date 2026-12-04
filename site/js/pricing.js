@@ -240,10 +240,38 @@
     return { pct: pct, price: priceLevel };
   }
 
-  var SESSIONS = {
-    CN: { tz: "bj", parts: [[570, 690], [780, 900]], text: "9:30–11:30、13:00–15:00" },
-    HK: { tz: "bj", parts: [[570, 720], [780, 960]], text: "9:30–12:00、13:00–16:00" },
-    US: { tz: "et", parts: [[570, 960]] },
+  /**
+   * One place for every market's trading hours. Minutes are local wall-clock
+   * minutes in that market's zone; `week` maps weekday (0 = Sunday) to sessions.
+   * Holidays are not modelled.
+   *
+   * US_24H: US equities move to 23/5 trading (Nasdaq, NYSE Arca, Cboe EDGX,
+   * MEMX, 24X) from Sunday 2026-12-06 21:00 ET = 2026-12-07T02:00:00Z.
+   * Sun 21:00 ET -> Fri 20:00 ET with a daily 20:00-21:00 ET pause.
+   * To turn it off or move the date, change this one line.
+   */
+  var US_24H = { enabled: true, effective: "2026-12-07T02:00:00Z" };
+
+  var WEEKDAYS = [1, 2, 3, 4, 5];
+  function weekOf(days, parts) {
+    var w = {};
+    days.forEach(function (d) { w[d] = parts; });
+    return w;
+  }
+
+  var MARKET_CONFIG = {
+    CN: { zone: "Asia/Shanghai", utcOffset: 8, dst: null, gapLabel: "午间休市",
+      week: weekOf(WEEKDAYS, [[570, 690], [780, 900]]), text: "9:30–11:30、13:00–15:00" },
+    HK: { zone: "Asia/Hong_Kong", utcOffset: 8, dst: null, gapLabel: "午间休市",
+      week: weekOf(WEEKDAYS, [[570, 720], [780, 960]]), text: "9:30–12:00、13:00–16:00" },
+    US: { zone: "America/New_York", utcOffset: -5, dst: "US", gapLabel: "休市",
+      week: weekOf(WEEKDAYS, [[570, 960]]) },
+    // US 23/5 schedule, used from US_24H.effective.
+    US_23x5: { zone: "America/New_York", utcOffset: -5, dst: "US", gapLabel: "暂停",
+      week: { 0: [[1260, 1440]], 1: [[0, 1200], [1260, 1440]], 2: [[0, 1200], [1260, 1440]],
+        3: [[0, 1200], [1260, 1440]], 4: [[0, 1200], [1260, 1440]], 5: [[0, 1200]], 6: [] },
+      // ET phases inside the 23/5 window
+      phases: [[0, 240, "夜盘"], [240, 570, "盘前"], [570, 960, "盘中"], [960, 1200, "盘后"], [1260, 1440, "夜盘"]] },
   };
 
   function nthSundayUtc(year, month, nth) {
@@ -266,40 +294,71 @@
     return { day: d.getUTCDay(), minutes: d.getUTCHours() * 60 + d.getUTCMinutes() };
   }
 
+  function us24hActive(date) {
+    return !!(US_24H.enabled && date.getTime() >= Date.parse(US_24H.effective));
+  }
+
+  function sessionConfig(marketId, date) {
+    if (marketId === "US" && us24hActive(date)) return MARKET_CONFIG.US_23x5;
+    return MARKET_CONFIG[marketId];
+  }
+
   /**
    * Trading status for CN / HK / US at `date` (a Date; defaults to now).
    * Hours are shown in Beijing time. Holidays are not modelled.
    */
   function marketSession(marketId, date) {
     var now = date || new Date();
-    var cfg = SESSIONS[marketId];
+    var cfg = sessionConfig(marketId, now);
     if (!cfg) return null;
+    var dst = cfg.dst === "US" ? usDst(now) : false;
+    var offset = cfg.utcOffset + (dst ? 1 : 0);
     var hoursText = cfg.text;
-    var dst = false;
-    var offset = 8;
-    if (cfg.tz === "et") {
-      dst = usDst(now);
-      offset = dst ? -4 : -5;
-      hoursText = dst ? "21:30–次日04:00（夏令时）" : "22:30–次日05:00（冬令时）";
-    }
-    var wc = wallClock(now, offset);
-    var status;
-    if (wc.day === 0 || wc.day === 6) {
-      status = "weekend";
-    } else {
-      var p = cfg.parts;
-      var m = wc.minutes;
-      if (m < p[0][0]) status = "pre";
-      else if (m >= p[p.length - 1][1]) status = "closed";
-      else {
-        status = "lunch";
-        for (var i = 0; i < p.length; i++) {
-          if (m >= p[i][0] && m < p[i][1]) status = "open";
-        }
+    var is24 = cfg === MARKET_CONFIG.US_23x5;
+    if (marketId === "US") {
+      if (is24) {
+        hoursText = dst
+          ? "周一09:00–周六08:00，每天08:00–09:00暂停（夏令时）"
+          : "周一10:00–周六09:00，每天09:00–10:00暂停（冬令时）";
+      } else {
+        hoursText = dst ? "21:30–次日04:00（夏令时）" : "22:30–次日05:00（冬令时）";
       }
     }
-    var labels = { open: "交易中", lunch: "午间休市", pre: "未开盘", closed: "已收盘", weekend: "周末休市" };
-    return { market: marketId, status: status, open: status === "open", label: labels[status], hours: hoursText, dst: dst };
+    var wc = wallClock(now, offset);
+    var parts = cfg.week[wc.day] || [];
+    var m = wc.minutes;
+    var status;
+    var label;
+    var phase = null;
+    if (!parts.length) {
+      status = "weekend";
+    } else if (m < parts[0][0]) {
+      status = "pre";
+    } else if (m >= parts[parts.length - 1][1]) {
+      status = "closed";
+    } else {
+      status = "lunch";
+      for (var i = 0; i < parts.length; i++) {
+        if (m >= parts[i][0] && m < parts[i][1]) status = "open";
+      }
+    }
+    if (is24) {
+      // 23/5 labels: 盘前 / 盘中 / 盘后 / 夜盘 / 暂停 / 休市
+      if (status === "open") {
+        cfg.phases.forEach(function (ph) { if (m >= ph[0] && m < ph[1]) phase = ph[2]; });
+        label = phase;
+      } else if (status === "lunch" || (status === "closed" && wc.day >= 1 && wc.day <= 4)) {
+        status = "lunch";
+        label = "暂停";
+      } else {
+        label = "休市";
+      }
+    } else {
+      var labels = { open: "交易中", lunch: cfg.gapLabel, pre: "未开盘", closed: "已收盘", weekend: "周末休市" };
+      label = labels[status];
+    }
+    return { market: marketId, status: status, open: status === "open", label: label, phase: phase,
+      hours: hoursText, dst: dst, twentyThree: is24 };
   }
 
   function createState() {
@@ -539,6 +598,9 @@
     topMovers: topMovers,
     breakEven: breakEven,
     usDst: usDst,
+    US_24H: US_24H,
+    MARKET_CONFIG: MARKET_CONFIG,
+    us24hActive: us24hActive,
     marketSession: marketSession,
   };
 });

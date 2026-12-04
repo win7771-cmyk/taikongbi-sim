@@ -636,3 +636,4 @@ h2.section { font-size: 15px; margin: 16px 0 8px; }
 main.has-dock { padding-bottom: 150px; }
 .guide h3 { font-size: 15px; color: var(--gold-2); margin: 14px 0 6px; }
 .guide h3:first-child { margin-top: 0; }
+.stamp { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 8px 2px 0; font-size: 13px; color: #cfd8dc; }

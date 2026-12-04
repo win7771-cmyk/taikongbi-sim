@@ -230,6 +230,29 @@
     return "o/" + encodeURIComponent(symbol) + "/" + (side || draft.side) + "/" + (tenor || draft.tenor);
   }
 
+  function formatBjClock(iso) {
+    var d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    var bj = new Date(d.getTime() + 8 * 3600000);
+    var p = function (n) { return String(n).padStart(2, "0"); };
+    return p(bj.getUTCMonth() + 1) + "-" + p(bj.getUTCDate()) + " " + p(bj.getUTCHours()) + ":" + p(bj.getUTCMinutes());
+  }
+
+  function priceStamp(u) {
+    if (u.price_kind === "live" && u.price_time) return "实时价 " + formatBjClock(u.price_time) + " 北京时间";
+    return "收盘价 " + (u.as_of || "");
+  }
+
+  function marketStamp(list, id) {
+    var live = list.filter(function (u) { return u.price_kind === "live" && u.price_time; });
+    var upd = market.market_updated_at && market.market_updated_at[id] ? market.market_updated_at[id] : market.updated_at;
+    if (live.length) {
+      var latest = live.map(function (u) { return u.price_time; }).sort().pop();
+      return "实时价 " + formatBjClock(latest) + " 北京时间 · 页面每 2 分钟自动刷新";
+    }
+    return "收盘价 " + esc(list[0] ? list[0].as_of : "") + " · 数据更新 " + formatBjClock(upd) + " 北京时间";
+  }
+
   function changeBadge(u) {
     var chg = changeInfo(u.price, u.prev_close);
     if (!chg) return '<span class="change flat">—</span>';
@@ -423,7 +446,7 @@
       + '<div class="px"><div class="price">' + price(u.price) + "</div>" + changeBadge(u) + "</div></div>"
       + optionGrid(u)
       + '<p class="muted hint">权利金占名义本金的比例 · 手续费另收 0.2% · σ ' + formatSigma(u.sigma) + " " + esc(u.sigma_label || "")
-      + (u.stale ? " · 沿用上次数据" : "") + " · 收盘 " + esc(u.as_of || "") + "</p>"
+      + (u.stale ? " · 沿用上次数据" : "") + " · " + esc(priceStamp(u)) + "</p>"
       + "</article>";
   }
 
@@ -434,8 +457,10 @@
     var s = T.marketSession(m.id, new Date());
     var html = '<div class="pagebar"><button type="button" class="back" data-action="goto" data-value="">‹ 首页</button><h1>' + m.title + " · " + m.sub + "</h1></div>";
     html += '<section class="hours"><div><small>交易时间（北京时间）</small><b>' + esc(s.hours) + "</b></div>"
-      + '<span class="status ' + (s.open ? "status-open" : "status-closed") + '"><i></i>' + esc(s.label) + "</span></section>";
-    html += '<p class="muted hint">不含节假日。模拟盘任何时间都能下单，按最近收盘价做行权价。</p>';
+      + '<span class="status ' + (s.open ? "status-open" : "status-closed") + '"><i></i>' + esc(m.title + s.label) + "</span></section>";
+    html += '<div class="stamp"><span id="market-stamp">' + marketStamp(list, m.id) + '</span><button type="button" class="link" data-action="reload-market">刷新</button></div>';
+    html += '<p class="muted hint">不含节假日。模拟盘任何时间都能下单，行权价 = 下单时的最新价'
+      + (m.id === "US" ? "（美股交易时段约每 15 分钟更新一次）" : "") + "。</p>";
     html += renderMovers(list, 3, m.title + "涨跌榜");
     if (m.id === "US") {
       var us = list.filter(function (u) { return u.group !== "ADR"; });
@@ -484,7 +509,7 @@
     html += '<section class="card order-stock"><div class="card-head"><div><div class="name">' + esc(u.name) + '</div><div class="symbol">'
       + esc(u.symbol) + " · " + esc(marketMeta(u.market).title) + "</div></div>"
       + '<div class="px"><div class="price">' + price(u.price) + "</div>" + changeBadge(u) + "</div></div>"
-      + '<p class="muted hint">行权价 = 现价 ' + esc(T.formatPriceCoins(u.price)) + "（平值）· σ " + formatSigma(u.sigma) + " " + esc(u.sigma_label || "") + "</p></section>";
+      + '<p class="muted hint">行权价 = 最新价 ' + esc(T.formatPriceCoins(u.price)) + "（平值）· " + esc(priceStamp(u)) + " · σ " + formatSigma(u.sigma) + " " + esc(u.sigma_label || "") + "</p></section>";
     html += '<div class="step">① 选期权</div><div class="optgrid order-grid">';
     [15, 30].forEach(function (days) {
       ["call", "put"].forEach(function (side) {
@@ -545,8 +570,23 @@
     note.innerHTML = "权利金 " + coins(q.premiumCents) + " + 手续费 " + coins(q.feeCents) + " · 最多亏这么多";
   }
 
-  function placeOrder() {
+  async function placeOrder() {
     if (busy) return;
+    var cur = underlyingBySymbol(draft.symbol);
+    var sess = cur ? T.marketSession(cur.market, new Date()) : null;
+    if (sess && sess.open && Date.now() - lastMarketFetch > 20000) {
+      var btn = document.getElementById("submit-order");
+      if (btn) { btn.disabled = true; btn.textContent = "正在取最新价…"; }
+      busy = true;
+      await loadMarket(false, true);
+      busy = false;
+      var fresh = underlyingBySymbol(draft.symbol);
+      if (fresh && cur && fresh.price !== cur.price) {
+        render();
+        toast("价格已更新为 " + T.formatPriceCoins(fresh.price) + "，请看一眼费用再支付");
+        return;
+      }
+    }
     var p = orderPreview();
     if (!p.quote || p.error) {
       toast(p.error || "现在不能下单");
@@ -570,7 +610,7 @@
       return;
     }
     save();
-    toast("已买入 " + p.underlying.name + " " + draft.tenor + "天" + sideLabel(draft.side) + "，支付 " + formatCoins(result.quote.totalCents) + " 太空币");
+    toast("已买入 " + p.underlying.name + " " + draft.tenor + "天" + sideLabel(draft.side) + "，行权价 " + T.formatPriceCoins(p.underlying.price) + "，支付 " + formatCoins(result.quote.totalCents) + " 太空币");
     go("positions");
   }
 
@@ -898,8 +938,11 @@
     );
   }
 
-  async function loadMarket(manual) {
+  var lastMarketFetch = 0;
+
+  async function loadMarket(manual, silent) {
     marketError = "";
+    lastMarketFetch = Date.now();
     try {
       var res = await fetch("data/market.json?t=" + Date.now(), { cache: "no-store" });
       if (!res.ok) throw new Error("HTTP " + res.status);
@@ -934,8 +977,27 @@
         toast("行情已更新");
       }
     }
+    if (silent && route.view === "order" && document.activeElement && document.activeElement.id === "notional") {
+      fillBill();
+      return;
+    }
     render();
   }
+
+  function anyMarketOpen() {
+    return MARKETS.some(function (m) { var s = T.marketSession(m.id, new Date()); return s && s.open; });
+  }
+
+  // While any market is open, quietly re-read market.json every 2 minutes
+  // (the US file is rebuilt about every 15 minutes during the session).
+  setInterval(function () {
+    if (document.hidden || !anyMarketOpen()) return;
+    if (Date.now() - lastMarketFetch < 110000) return;
+    loadMarket(false, true);
+  }, 30000);
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden && Date.now() - lastMarketFetch > 60000) loadMarket(false, true);
+  });
 
   document.body.addEventListener("click", function (event) {
     var el = event.target.closest("[data-action], [data-tab]");
