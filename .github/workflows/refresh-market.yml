@@ -3,7 +3,7 @@ name: Refresh market data
 on:
   schedule:
     # Every 4 hours Monday–Friday, UTC. Weekends stay quiet.
-    - cron: "0 */4 * * 1-5"
+    - cron: "17 */4 * * 1-5"  # offset from :00; edited to re-register the schedule
   workflow_dispatch:
 
 # contents: write — commit site/data/market.json back to main and

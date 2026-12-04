@@ -223,7 +223,8 @@ class RepoContractTest(unittest.TestCase):
         self.assertNotIn("deploy-pages@", refresh)
         intraday = (ROOT / ".github" / "workflows" / "refresh-us-intraday.yml").read_text(encoding="utf-8")
         self.assertIn("--markets US", intraday)
-        self.assertIn("*/15", intraday)
+        self.assertIn("7,22,37,52", intraday)
+        self.assertIn("gh workflow run refresh-us-intraday.yml", intraday)
         self.assertIn("peaceiris/actions-gh-pages", intraday)
         self.assertIn("workflow_dispatch", intraday)
 

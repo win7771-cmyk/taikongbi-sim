@@ -12,25 +12,38 @@ name: Refresh US intraday
 #   (winter: Mon 10:00 -> Sat 09:00 Beijing, pause 09:00-10:00).
 # GitHub may start scheduled runs late (often 5-15+ min) or drop some under load.
 #
+# Relay: GitHub did not start any scheduled run on this new repo on its first
+# day, so a run started with chain=true (or by the schedule) re-dispatches
+# itself ~15 min later while the market is still trading. workflow_dispatch is
+# one of the events GITHUB_TOKEN is allowed to trigger. Only one relay runs at a
+# time (it checks for other queued/running runs first), and it stops by itself
+# when the US market is no longer trading.
+#
 # This job does not commit to main (that would add ~96 commits a day); main
 # keeps the 4-hourly full refresh, and gh-pages gets the newest US quotes.
 on:
   schedule:
-    - cron: "*/15 * * * 1-5"
-    - cron: "*/15 0-1 * * 6"
+    # minutes offset from :00 to avoid GitHub's top-of-hour scheduling backlog
+    - cron: "7,22,37,52 * * * 1-5"
+    - cron: "7,22,37,52 0-1 * * 6"
   workflow_dispatch:
+    inputs:
+      chain:
+        description: "Keep re-dispatching every ~15 min while the US market trades"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
-
-concurrency:
-  group: gh-pages
-  cancel-in-progress: false
+  actions: write
 
 jobs:
   refresh-us:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    concurrency:
+      group: gh-pages
+      cancel-in-progress: false
     steps:
       - name: Checkout main
         uses: actions/checkout@v4
@@ -78,3 +91,35 @@ jobs:
           user_name: "github-actions[bot]"
           user_email: "41898282+github-actions[bot]@users.noreply.github.com"
           commit_message: "deploy: US intraday quotes"
+
+  relay:
+    # Waits ~14 min, then starts the next run if the market is still trading.
+    needs: refresh-us
+    if: always() && (github.event_name == 'schedule' || inputs.chain)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: scripts
+
+      - name: Wait, then re-dispatch if still trading
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sleep 840
+          due=$(python3 -c "
+          import sys; sys.path.insert(0, 'scripts')
+          from datetime import datetime, timezone
+          import market_math
+          print('true' if market_math.us_refresh_due(datetime.now(timezone.utc)) else 'false')
+          ")
+          echo "still trading: $due"
+          [ "$due" = "true" ] || exit 0
+          others=$(gh run list -R "$GITHUB_REPOSITORY" -w refresh-us-intraday.yml --json databaseId,status \
+            -q "[.[] | select(.databaseId != ${{ github.run_id }}) | select(.status == \"queued\" or .status == \"in_progress\" or .status == \"waiting\" or .status == \"pending\")] | length")
+          echo "other active runs: $others"
+          if [ "${others:-0}" != "0" ]; then echo "another run is active; not chaining"; exit 0; fi
+          gh workflow run refresh-us-intraday.yml -R "$GITHUB_REPOSITORY" --ref main -f chain=true
