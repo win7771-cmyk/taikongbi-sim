@@ -4,6 +4,8 @@
  * Premium fraction of notional = 0.4 × σ × sqrt(T/365) × 1.08
  * Fee = 0.2% of notional, burned at open.
  * Coin amounts are integer cents so the supply identity stays exact.
+ * Stock prices are used 1:1 as 太空币: 茅台 1000 RMB = 1000 太空币,
+ * 腾讯 700 HKD = 700 太空币, NVDA 500 USD = 500 太空币. No FX conversion.
  */
 (function (root, factory) {
   var api = factory();
@@ -103,6 +105,110 @@
     return Math.round((price / position.strike) * position.notional_cents);
   }
 
+  /** Price of one share in 太空币: the local price number, 1:1, no FX. */
+  function priceCoins(price) {
+    var n = Number(price);
+    return n > 0 && Number.isFinite(n) ? n : NaN;
+  }
+
+  /** "1,507.27" — plain number, no ¥ / HK$ / $ symbol. */
+  function formatPriceCoins(price) {
+    var n = priceCoins(price);
+    if (!Number.isFinite(n)) return "—";
+    var digits = n >= 100 ? 2 : 3;
+    return n.toLocaleString("zh-CN", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  }
+
+  /** Shares a 太空币 notional covers at a 1:1 price. */
+  function sharesFor(notionalCents, price) {
+    var n = priceCoins(price);
+    if (!Number.isFinite(n) || !(notionalCents > 0)) return NaN;
+    return notionalCents / 100 / n;
+  }
+
+  var MARKET_LABELS = { CN: "A股", HK: "港股", US: "美股" };
+
+  function normalizeQuery(text) {
+    return String(text == null ? "" : text).replace(/\s+/g, "").toLowerCase();
+  }
+
+  /** Lower-cased strings a search query is matched against. */
+  function searchKeys(u) {
+    var symbol = String(u.symbol || "");
+    var bare = symbol.replace(/\.[a-z]+$/i, "");
+    var keys = [u.name, symbol, bare, u.en, u.aka];
+    if (u.group === "ADR") keys.push("中概股", "中概");
+    if (MARKET_LABELS[u.market]) keys.push(MARKET_LABELS[u.market]);
+    return keys
+      .filter(function (k) { return k != null && k !== ""; })
+      .map(function (k) { return normalizeQuery(k); });
+  }
+
+  /**
+   * Fuzzy substring match: any run of characters from the middle of the
+   * Chinese name, the ticker (with or without .SS/.SZ/.HK) or the English
+   * name. Case-insensitive; spaces ignored. Empty query matches everything.
+   */
+  function matchesQuery(u, query) {
+    var q = normalizeQuery(query);
+    if (!q) return true;
+    var keys = searchKeys(u);
+    for (var i = 0; i < keys.length; i++) {
+      if (keys[i].indexOf(q) !== -1) return true;
+    }
+    return false;
+  }
+
+  /** market: "ALL" | "CN" | "HK" | "US". */
+  function filterUnderlyings(list, query, market) {
+    return (list || []).filter(function (u) {
+      if (market && market !== "ALL" && u.market !== market) return false;
+      return matchesQuery(u, query);
+    });
+  }
+
+  /**
+   * An open position whose stock is no longer quoted (for example the old
+   * 50ETF / 300ETF) cannot settle. Return its escrowed premium to the wallet.
+   * The fee was burned at open and stays burned. Supply does not change.
+   */
+  function refundPosition(state, positionId, nowIso, reason) {
+    var position = null;
+    for (var i = 0; i < state.positions.length; i++) {
+      if (state.positions[i].id === positionId && state.positions[i].status === "open") {
+        position = state.positions[i];
+        break;
+      }
+    }
+    if (!position) return { ok: false, error: "持仓不存在" };
+    state.escrow_cents -= position.premium_cents;
+    state.client_cents += position.premium_cents;
+    position.status = "refunded";
+    position.refunded_at = nowIso;
+    position.refund_reason = reason || "标的已下架";
+    pushEvent(state, {
+      ts: nowIso,
+      kind: "refund",
+      amount_cents: position.premium_cents,
+      supply_cents: state.supply_cents,
+      note: "退回权利金 · " + position.name + " · " + position.refund_reason,
+    });
+    return { ok: true, position: position, refund_cents: position.premium_cents };
+  }
+
+  function refundDelisted(state, underlyings, nowIso) {
+    var live = {};
+    (underlyings || []).forEach(function (u) { live[u.symbol] = true; });
+    var results = [];
+    state.positions
+      .filter(function (p) { return p.status === "open" && !live[p.symbol]; })
+      .forEach(function (p) {
+        var r = refundPosition(state, p.id, nowIso, "标的已下架，只做个股");
+        if (r.ok) results.push(r);
+      });
+    return results;
+  }
+
   function createState() {
     var supply = coinsToCents(INITIAL_SUPPLY_COINS);
     var client = coinsToCents(INITIAL_CLIENT_COINS);
@@ -163,7 +269,6 @@
       id: state.next_id++,
       symbol: spec.symbol,
       name: spec.name,
-      currency: spec.currency || "",
       side: spec.side,
       tenor: spec.tenor,
       notional_cents: spec.notional_cents,
@@ -196,7 +301,7 @@
     return { ok: true, position: position, quote: q };
   }
 
-  function settlePosition(state, positionId, settlePrice, settleDate, nowIso, isTest) {
+  function settlePosition(state, positionId, settlePrice, settleDate, nowIso, isTest, howLabel) {
     var position = null;
     for (var i = 0; i < state.positions.length; i++) {
       if (state.positions[i].id === positionId && state.positions[i].status === "open") {
@@ -233,7 +338,7 @@
     position.settled_at = nowIso;
 
     var label = position.name + " " + (position.side === "call" ? "看涨" : "看跌") + " " + position.tenor + "天";
-    var how = isTest ? "测试结算（按当前价）" : "到期结算";
+    var how = howLabel || (isTest ? "测试结算（按当前价）" : "到期结算");
     if (minted > 0) {
       pushEvent(state, {
         ts: nowIso,
@@ -327,5 +432,15 @@
     settlePosition: settlePosition,
     findSettlementBar: findSettlementBar,
     autoSettle: autoSettle,
+    priceCoins: priceCoins,
+    formatPriceCoins: formatPriceCoins,
+    sharesFor: sharesFor,
+    MARKET_LABELS: MARKET_LABELS,
+    normalizeQuery: normalizeQuery,
+    searchKeys: searchKeys,
+    matchesQuery: matchesQuery,
+    filterUnderlyings: filterUnderlyings,
+    refundPosition: refundPosition,
+    refundDelisted: refundDelisted,
   };
 });

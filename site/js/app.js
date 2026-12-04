@@ -10,6 +10,14 @@
   var marketError = "";
   var marketFromCache = false;
   var draft = { symbol: null, side: "call", tenor: 15, notional: "10000" };
+  // Search + market tab, shared by 行情 and the 下单 stock picker.
+  var filter = { query: "", market: "ALL" };
+  var MARKET_TABS = [
+    { id: "ALL", title: "全部" },
+    { id: "CN", title: "A股" },
+    { id: "HK", title: "港股" },
+    { id: "US", title: "美股" },
+  ];
   var sheetHandler = null;
   var busy = false;
   var toastTimer = null;
@@ -37,26 +45,33 @@
     return value.toLocaleString("zh-CN", { minimumFractionDigits: 8, maximumFractionDigits: 8 });
   }
 
-  function formatPrice(value, currency) {
+  var COIN_ICON = '<img class="tkb" src="coin-mini.svg?v=1" alt="太空币" width="16" height="16">';
+
+  /** Amount in 太空币 with the coin icon. cents are integer 1/100 coins. */
+  function coins(cents, signed) {
+    var text = signed ? signedCoins(cents) : formatCoins(cents);
+    return '<span class="amt">' + esc(text) + COIN_ICON + "</span>";
+  }
+
+  /** Share price shown 1:1 as 太空币, no ¥ / HK$ / $. */
+  function price(value) {
     if (!(value > 0)) return "—";
-    var digits = value >= 100 ? 2 : 3;
-    var body = Number(value).toLocaleString("zh-CN", {
-      minimumFractionDigits: digits,
-      maximumFractionDigits: digits,
-    });
-    if (currency === "CNY") return "¥" + body;
-    if (currency === "HKD") return "HK$" + body;
-    if (currency === "USD") return "$" + body;
-    return body;
+    return '<span class="amt">' + esc(T.formatPriceCoins(value)) + COIN_ICON + "</span>";
+  }
+
+  function formatShares(n) {
+    if (!Number.isFinite(n)) return "—";
+    return n.toLocaleString("zh-CN", { maximumFractionDigits: n >= 100 ? 0 : 2 });
   }
 
   function formatUpdated(iso) {
     if (!iso) return "未知";
     var d = new Date(iso);
     if (Number.isNaN(d.getTime())) return String(iso);
+    var bj = new Date(d.getTime() + 8 * 3600000);
     var p = function (n) { return String(n).padStart(2, "0"); };
-    return d.getUTCFullYear() + "-" + p(d.getUTCMonth() + 1) + "-" + p(d.getUTCDate())
-      + " " + p(d.getUTCHours()) + ":" + p(d.getUTCMinutes()) + " UTC";
+    return bj.getUTCFullYear() + "-" + p(bj.getUTCMonth() + 1) + "-" + p(bj.getUTCDate())
+      + " " + p(bj.getUTCHours()) + ":" + p(bj.getUTCMinutes()) + " 北京时间";
   }
 
   function formatWhen(iso) {
@@ -167,7 +182,7 @@
   }
 
   function renderHeader() {
-    document.getElementById("balance").textContent = formatCoins(state.client_cents) + " 枚";
+    document.getElementById("balance").innerHTML = coins(state.client_cents);
     document.getElementById("nav-label").textContent = "净值 " + formatNav(T.nav(state)) + " USDT";
     var openCount = state.positions.filter(function (p) { return p.status === "open"; }).length;
     document.querySelectorAll(".tabbar button").forEach(function (btn) {
@@ -192,7 +207,7 @@
         html += '<div class="quote-cell">'
           + '<div class="quote-k">' + days + "天" + sideLabel(side) + "</div>"
           + '<div class="quote-pct">' + formatPct(q.rate) + "</div>"
-          + '<div class="quote-coin">' + formatCoins(q.premiumCents) + " 枚</div>"
+          + '<div class="quote-coin">' + coins(q.premiumCents) + "</div>"
           + "</div>";
       });
     });
@@ -203,10 +218,10 @@
   function renderUnderlying(u) {
     var chg = changeInfo(u.price, u.prev_close);
     var sourceClass = u.sigma_source === "iv" ? "badge" : "badge badge-rv";
-    var html = '<article class="card">';
+    var html = '<article class="card stock-card" data-symbol="' + esc(u.symbol) + '">';
     html += '<div class="card-head"><div><div class="name">' + esc(u.name) + '</div>'
-      + '<div class="symbol">' + esc(u.symbol) + "</div></div><div>"
-      + '<div class="price">' + formatPrice(u.price, u.currency) + "</div>";
+      + '<div class="symbol">' + esc(u.symbol) + (u.en ? " · " + esc(u.en) : "") + "</div></div><div>"
+      + '<div class="price">' + price(u.price) + "</div>";
     if (chg) html += '<div class="change ' + chg.cls + '">' + esc(chg.text) + "</div>";
     html += "</div></div>";
     html += '<div class="badges">';
@@ -218,7 +233,7 @@
     if (u.sigma_note) html += '<p class="muted">' + esc(u.sigma_note) + "</p>";
     if (u.warning) html += '<p class="muted">刷新提示：' + esc(u.warning) + "</p>";
     html += renderQuotes(u);
-    html += '<p class="muted hint">金额按每 10,000 枚名义。收盘 ' + esc(u.as_of || "") + "</p>";
+    html += '<p class="muted hint">价格 1:1 记为太空币，不换汇。金额按每 10,000 太空币名义。收盘 ' + esc(u.as_of || "") + "</p>";
     html += '<div class="card-actions"><button type="button" class="primary" data-action="trade" data-value="'
       + esc(u.symbol) + '">用这只下单</button></div>';
     html += "</article>";
@@ -230,7 +245,9 @@
       return '<section class="panel"><p>' + esc(marketError || "正在加载行情…") + "</p>"
         + '<button type="button" class="ghost" data-action="reload-market">重试</button></section>';
     }
-    var html = '<section class="panel intro">'
+    var html = renderFilterBar("market");
+    html += '<section class="panel intro" id="market-intro"' + (filter.query ? " hidden" : "") + ">"
+      + "<p>只做个股：A股、港股、美股（含中概股）。股价 1:1 记为太空币，不换汇。</p>"
       + "<p>平值欧式期权，只做 15 天和 30 天，到期按收盘价现金结算。系统是唯一对手方，不对冲。</p>"
       + '<p class="formula">权利金比例 = 0.4 × σ × √(天数/365) × 1.08</p>'
       + '<p class="muted">看涨和看跌报价相同。红涨绿跌。</p>'
@@ -239,18 +256,102 @@
       + (marketError ? '<p class="err">' + esc(marketError) + "</p>" : "")
       + '<button type="button" class="ghost" data-action="reload-market">刷新行情</button>'
       + "</section>";
-    var groups = [
-      { id: "CN", title: "A股" },
-      { id: "HK", title: "港股" },
-      { id: "US", title: "美股" },
-    ];
-    groups.forEach(function (group) {
-      var items = market.underlyings.filter(function (u) { return u.market === group.id; });
-      if (!items.length) return;
-      html += '<h2 class="group-title">' + group.title + "</h2>";
-      items.forEach(function (u) { html += renderUnderlying(u); });
+    html += '<div id="market-list">' + renderMarketList() + "</div>";
+    return html;
+  }
+
+  function filterBarCounts() {
+    var all = market && market.underlyings ? market.underlyings : [];
+    var counts = {};
+    MARKET_TABS.forEach(function (t) {
+      counts[t.id] = T.filterUnderlyings(all, filter.query, t.id).length;
+    });
+    return counts;
+  }
+
+  function renderFilterTabs() {
+    var counts = filterBarCounts();
+    var html = "";
+    MARKET_TABS.forEach(function (t) {
+      var on = filter.market === t.id;
+      html += '<button type="button" role="tab" aria-selected="' + (on ? "true" : "false") + '" class="mtab' + (on ? " on" : "")
+        + '" data-action="market-tab" data-value="' + t.id + '">' + t.title
+        + ' <span class="mtab-n">' + counts[t.id] + "</span></button>";
     });
     return html;
+  }
+
+  function renderFilterBar(where) {
+    return '<div class="filter-bar" data-where="' + where + '">'
+      + '<div class="search-wrap"><input id="stock-search-' + where + '" class="stock-search" type="search" enterkeyhint="search"'
+      + ' autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"'
+      + ' placeholder="搜股票：茅台 / 700 / PDD" value="' + esc(filter.query) + '" aria-label="搜索股票">'
+      + (filter.query ? '<button type="button" class="search-clear" data-action="clear-search" aria-label="清空">×</button>' : "")
+      + "</div>"
+      + '<div class="mtabs" role="tablist" id="mtabs-' + where + '">' + renderFilterTabs() + "</div>"
+      + "</div>";
+  }
+
+  function emptyResult() {
+    return '<section class="card empty">没有找到「' + esc(filter.query) + "」"
+      + (filter.market !== "ALL" ? "（当前只看" + esc(T.MARKET_LABELS[filter.market]) + "）" : "")
+      + "。试试名称里的一个字、代码里的几位数字，或英文名。"
+      + (filter.market !== "ALL" ? '<div class="card-actions"><button type="button" class="ghost" data-action="market-tab" data-value="ALL">在全部市场里搜</button></div>' : "")
+      + "</section>";
+  }
+
+  function renderMarketList() {
+    var items = T.filterUnderlyings(market.underlyings, filter.query, filter.market);
+    if (!items.length) return emptyResult();
+    var groups = [
+      { title: "A股 · 个股", test: function (u) { return u.market === "CN"; } },
+      { title: "港股 · 个股", test: function (u) { return u.market === "HK"; } },
+      { title: "美股 · 个股", test: function (u) { return u.market === "US" && u.group !== "ADR"; } },
+      { title: "美股 · 中概股", test: function (u) { return u.market === "US" && u.group === "ADR"; } },
+    ];
+    var html = "";
+    groups.forEach(function (group) {
+      var list = items.filter(group.test);
+      if (!list.length) return;
+      html += '<h2 class="group-title">' + group.title + ' <span class="group-n">' + list.length + "</span></h2>";
+      list.forEach(function (u) { html += renderUnderlying(u); });
+    });
+    return html;
+  }
+
+  function renderPickerList() {
+    var items = T.filterUnderlyings(market.underlyings, filter.query, filter.market);
+    var selected = underlyingBySymbol(draft.symbol);
+    if (!items.length) return emptyResult();
+    var html = "";
+    items.forEach(function (u) {
+      var on = u.symbol === draft.symbol ? " on" : "";
+      html += '<button type="button" class="chip pick' + on + '" data-action="symbol" data-value="' + esc(u.symbol) + '"'
+        + (on ? ' aria-pressed="true"' : ' aria-pressed="false"') + ">"
+        + '<span class="pick-name">' + esc(u.name) + "</span>"
+        + '<span class="pick-code">' + esc(u.symbol) + "</span></button>";
+    });
+    return html;
+  }
+
+  /** Re-render only the filtered list so the search box keeps focus while typing. */
+  function refreshFiltered() {
+    if (!market) return;
+    var list = document.getElementById(tab === "order" ? "picker-list" : "market-list");
+    if (list) list.innerHTML = tab === "order" ? renderPickerList() : renderMarketList();
+    var intro = document.getElementById("market-intro");
+    if (intro) intro.hidden = !!filter.query;
+    var tabs = document.getElementById("mtabs-" + (tab === "order" ? "order" : "market"));
+    if (tabs) tabs.innerHTML = renderFilterTabs();
+    var wrap = document.querySelector(".search-wrap");
+    if (wrap) {
+      var clear = wrap.querySelector(".search-clear");
+      if (filter.query && !clear) {
+        wrap.insertAdjacentHTML("beforeend", '<button type="button" class="search-clear" data-action="clear-search" aria-label="清空">×</button>');
+      } else if (!filter.query && clear) {
+        clear.remove();
+      }
+    }
   }
 
   function orderPreview() {
@@ -263,7 +364,7 @@
     var q = T.quoteCents(u.sigma, Number(draft.tenor), cents);
     var error = "";
     if (q.totalCents > state.client_cents) {
-      error = "余额不足，需要 " + formatCoins(q.totalCents) + " 枚，可用 " + formatCoins(state.client_cents) + " 枚";
+      error = "余额不足，需要 " + formatCoins(q.totalCents) + " 太空币，可用 " + formatCoins(state.client_cents) + " 太空币";
     }
     return {
       error: error,
@@ -279,13 +380,13 @@
       return '<section class="panel"><p>' + esc(marketError || "行情还没加载，暂时不能下单。") + "</p></section>";
     }
     var html = '<section class="panel">';
-    html += '<div class="field"><label>标的</label><div class="chips">';
-    market.underlyings.forEach(function (u) {
-      var on = u.symbol === draft.symbol ? " on" : "";
-      html += '<button type="button" class="chip' + on + '" data-action="symbol" data-value="' + esc(u.symbol) + '">'
-        + esc(u.name) + "</button>";
-    });
-    html += "</div></div>";
+    var picked = underlyingBySymbol(draft.symbol);
+    html += '<div class="field"><label>标的（个股）</label>'
+      + (picked
+        ? '<div class="picked">已选 <b>' + esc(picked.name) + "</b> " + esc(picked.symbol) + " · 现价 " + price(picked.price) + "</div>"
+        : '<div class="picked muted">还没选股票</div>')
+      + renderFilterBar("order")
+      + '<div class="chips picker" id="picker-list">' + renderPickerList() + "</div></div>";
     html += '<div class="field"><label>方向</label><div class="seg">'
       + '<button type="button" class="call' + (draft.side === "call" ? " on" : "") + '" data-action="side" data-value="call">看涨</button>'
       + '<button type="button" class="put' + (draft.side === "put" ? " on" : "") + '" data-action="side" data-value="put">看跌</button>'
@@ -324,15 +425,16 @@
     var u = preview.underlying;
     var q = preview.quote;
     box.innerHTML = ""
-      + "<div class=\"row\"><span class=\"k\">现价 / 行权价</span><b>" + formatPrice(u.price, u.currency) + "</b></div>"
+      + "<div class=\"row\"><span class=\"k\">" + esc(u.name) + " 现价 / 行权价</span><b>" + price(u.price) + "</b></div>"
+      + "<div class=\"row\"><span class=\"k\">名义约合</span><b>" + esc(formatShares(T.sharesFor(preview.notionalCents, u.price))) + " 股</b></div>"
       + "<div class=\"row\"><span class=\"k\">波动率</span><b>" + formatSigma(u.sigma) + " · " + esc(u.sigma_label || "") + "</b></div>"
       + "<div class=\"row\"><span class=\"k\">到期日</span><b>" + esc(preview.expiry) + "</b></div>"
-      + "<div class=\"row\"><span class=\"k\">权利金 " + formatPct(q.rate) + "</span><b>" + formatCoins(q.premiumCents) + " 枚</b></div>"
-      + "<div class=\"row\"><span class=\"k\">手续费 0.20%（立即销毁）</span><b>" + formatCoins(q.feeCents) + " 枚</b></div>"
+      + "<div class=\"row\"><span class=\"k\">权利金 " + formatPct(q.rate) + "</span><b>" + coins(q.premiumCents) + "</b></div>"
+      + "<div class=\"row\"><span class=\"k\">手续费 0.20%（立即销毁）</span><b>" + coins(q.feeCents) + "</b></div>"
       + '<p class="muted">权利金先托管，结算时按净盈亏增发或销毁。手续费不退。</p>';
-    dock.innerHTML = '<div class="dock-line">权利金 ' + formatCoins(q.premiumCents)
-      + " 枚 · 手续费 " + formatCoins(q.feeCents) + " 枚</div>"
-      + '<div class="total">合计支出 ' + formatCoins(q.totalCents) + " 枚</div>"
+    dock.innerHTML = '<div class="dock-line">权利金 ' + coins(q.premiumCents)
+      + " · 手续费 " + coins(q.feeCents) + "</div>"
+      + '<div class="total">合计支出 ' + coins(q.totalCents) + "</div>"
       + (preview.error ? '<p class="err">' + esc(preview.error) + "</p>" : "");
     button.disabled = !!preview.error;
   }
@@ -348,16 +450,16 @@
     html += '<div class="pos-title">' + esc(p.name) + " · " + sideLabel(p.side) + " · " + p.tenor + "天</div>";
     html += '<div class="meta">' + esc(p.symbol) + " · 开仓 " + esc(p.opened_on) + "</div>";
     html += '<div class="kv">'
-      + "<div><span class=\"k\">名义</span><b>" + formatCoins(p.notional_cents) + " 枚</b></div>"
-      + "<div><span class=\"k\">权利金</span><b>" + formatCoins(p.premium_cents) + " 枚</b></div>"
-      + "<div><span class=\"k\">行权价</span><b>" + formatPrice(p.strike, p.currency) + "</b></div>"
-      + "<div><span class=\"k\">现价</span><b>" + (spot ? formatPrice(spot, u.currency) : "—") + "</b></div>"
+      + "<div><span class=\"k\">名义</span><b>" + coins(p.notional_cents) + "</b></div>"
+      + "<div><span class=\"k\">权利金</span><b>" + coins(p.premium_cents) + "</b></div>"
+      + "<div><span class=\"k\">行权价</span><b>" + price(p.strike) + "</b></div>"
+      + "<div><span class=\"k\">现价</span><b>" + (spot ? price(spot) : "—") + "</b></div>"
       + "<div><span class=\"k\">到期</span><b>" + esc(p.expiry_date) + "</b></div>"
       + "<div><span class=\"k\">剩余</span><b>" + (daysLeft >= 0 ? daysLeft + " 天" : "已过期") + "</b></div>";
     if (mtm != null) {
       var pnl = mtm - p.premium_cents;
-      html += "<div><span class=\"k\">估值</span><b>" + formatCoins(mtm) + " 枚</b></div>"
-        + "<div><span class=\"k\">浮动盈亏</span><b class=\"" + pnlClass(pnl) + "\">" + signedCoins(pnl) + " 枚</b></div>";
+      html += "<div><span class=\"k\">估值</span><b>" + coins(mtm) + "</b></div>"
+        + "<div><span class=\"k\">浮动盈亏</span><b class=\"" + pnlClass(pnl) + "\">" + coins(pnl, true) + "</b></div>";
     }
     html += "</div>";
     if (daysLeft < 0) {
@@ -366,13 +468,19 @@
       html += '<p class="muted hint">估值用 Black-Scholes、利率按 0，不含 8% 保证金，只供参考。现价还在行权价附近时，估值会低于权利金，差额主要是这 8%。真正结算只看到期收盘价。</p>';
     }
     html += '<button type="button" class="test-btn" data-action="test-settle" data-value="' + p.id + '"'
-      + (spot ? "" : " disabled") + ">模拟快进 / 立即按当前价结算</button>";
-    html += '<p class="muted hint">测试按钮：不等 15 天或 30 天，按最新收盘价立刻结算。</p>';
+      + (spot ? "" : " disabled") + ">模拟快进 / 立即结算（可假设涨跌）</button>";
+    html += '<p class="muted hint">测试按钮：不等 15 天或 30 天，现在就结算；可以假设股价涨跌几个百分点，看增发 / 销毁怎么走。</p>';
     html += "</article>";
     return html;
   }
 
   function renderSettled(p) {
+    if (p.status === "refunded") {
+      return '<article class="card"><div class="badges"><span class="badge badge-stale">已退回</span></div>'
+        + '<div class="pos-title">' + esc(p.name) + " · " + sideLabel(p.side) + " · " + p.tenor + "天</div>"
+        + '<div class="kv"><div><span class="k">退回权利金</span><b>' + coins(p.premium_cents) + "</b></div></div>"
+        + '<p class="muted hint">' + esc(p.refund_reason || "标的已下架") + "。手续费下单时已销毁，不退。</p></article>";
+    }
     var html = '<article class="card">';
     html += '<div class="badges">';
     if (p.test_settle) html += '<span class="badge badge-test">测试结算</span>';
@@ -380,23 +488,23 @@
     html += "</div>";
     html += '<div class="pos-title">' + esc(p.name) + " · " + sideLabel(p.side) + " · " + p.tenor + "天</div>";
     html += '<div class="kv">'
-      + "<div><span class=\"k\">行权价</span><b>" + formatPrice(p.strike, p.currency) + "</b></div>"
-      + "<div><span class=\"k\">结算价</span><b>" + formatPrice(p.settle_price, p.currency) + "</b></div>"
-      + "<div><span class=\"k\">赔付</span><b>" + formatCoins(p.payoff_cents) + " 枚</b></div>"
-      + "<div><span class=\"k\">净盈亏</span><b class=\"" + pnlClass(p.pnl_cents) + "\">" + signedCoins(p.pnl_cents) + " 枚</b></div>"
+      + "<div><span class=\"k\">行权价</span><b>" + price(p.strike) + "</b></div>"
+      + "<div><span class=\"k\">结算价</span><b>" + price(p.settle_price) + "</b></div>"
+      + "<div><span class=\"k\">赔付</span><b>" + coins(p.payoff_cents) + "</b></div>"
+      + "<div><span class=\"k\">净盈亏</span><b class=\"" + pnlClass(p.pnl_cents) + "\">" + coins(p.pnl_cents, true) + "</b></div>"
       + "</div>";
-    html += '<p class="muted hint">' + esc(p.settle_date || "") + (p.test_settle ? " · 按当时最新价，不是等到期" : " · 到期日或之后的第一笔收盘") + "</p>";
+    html += '<p class="muted hint">' + esc(p.settle_date || "") + (p.test_settle ? " · 测试结算" + (p.sim_move_pct ? "（假设" + (p.sim_move_pct > 0 ? "涨 " : "跌 ") + Math.abs(p.sim_move_pct) + "%）" : "（按最新收盘价）") : " · 到期日或之后的第一笔收盘") + "</p>";
     html += "</article>";
     return html;
   }
 
   function renderPositions() {
     var open = state.positions.filter(function (p) { return p.status === "open"; });
-    var settled = state.positions.filter(function (p) { return p.status === "settled"; }).slice(0, 20);
+    var settled = state.positions.filter(function (p) { return p.status === "settled" || p.status === "refunded"; }).slice(0, 20);
     var html = '<section class="panel intro">'
       + "<p>未到期的仓位停在这里。行情文件里一旦有到期日或更晚的收盘价，打开页面就会自动结算。</p>";
     if (open.length) {
-      html += '<p class="muted">每笔持仓上的「模拟快进 / 立即按当前价结算」是测试用的，方便不用干等半个月。</p>';
+      html += '<p class="muted">每笔持仓上的「模拟快进」是测试用的：不用干等半个月，还能假设涨跌，看增发和销毁。</p>';
     }
     html += "</section>";
     if (!open.length) {
@@ -415,7 +523,7 @@
   function renderWallet() {
     return '<section class="panel">'
       + '<div class="k">可用余额</div>'
-      + '<div class="nav-hero">' + formatCoins(state.client_cents) + " 枚</div>"
+      + '<div class="nav-hero">' + coins(state.client_cents) + "</div>"
       + "<p>起始给你 1,000,000 枚虚拟太空币。初始一共发行 100,000,000 枚，由 1,000,000 USDT 储备支撑，起始净值 0.01 USDT。</p>"
       + '<p class="muted">余额、持仓、增发和销毁都写在这台手机浏览器的 localStorage 里。只有你这一份存档，不上传、不登录。清掉浏览器数据或换一台手机，记录就没了。</p>'
       + "</section>"
@@ -434,6 +542,9 @@
     } else if (ev.kind === "burn") {
       amt = "−" + formatCoins(ev.amount_cents);
       cls = "pnl-neg";
+    } else if (ev.kind === "refund") {
+      amt = "+" + formatCoins(ev.amount_cents);
+      cls = "flat";
     } else if (ev.kind === "hold") {
       amt = formatCoins(ev.amount_cents);
       cls = "flat";
@@ -452,12 +563,12 @@
       + '<div class="nav-hero">' + formatNav(T.nav(state)) + "</div>"
       + '<p class="muted">USDT / 枚。储备固定 1,000,000 USDT。销毁会抬高净值，增发会稀释净值。</p>'
       + '<div class="stat-grid">'
-      + stat("流通量", formatCoins(state.supply_cents))
-      + stat("累计增发", formatCoins(state.minted_cents))
-      + stat("累计销毁", formatCoins(state.burned_cents))
-      + stat("托管权利金", formatCoins(state.escrow_cents))
-      + stat("我的余额", formatCoins(state.client_cents))
-      + stat("系统库存", formatCoins(state.system_cents))
+      + stat("流通量", coins(state.supply_cents))
+      + stat("累计增发", coins(state.minted_cents))
+      + stat("累计销毁", coins(state.burned_cents))
+      + stat("托管权利金", coins(state.escrow_cents))
+      + stat("我的余额", coins(state.client_cents))
+      + stat("系统库存", coins(state.system_cents))
       + "</div>"
       + "<p>" + (ok ? "账本平衡：余额 + 系统库存 + 托管 = 流通量。" : "账本不平，建议在钱包里重置。") + "</p>"
       + '<p class="muted">初始发行 1 亿枚不计入累计增发。累计销毁含手续费和结算亏损。客户净盈利才增发，净亏损才销毁，净额等于赔付减去权利金。手续费在下单时就销毁。</p>'
@@ -518,10 +629,10 @@
     var q = preview.quote;
     var body = "<p><b>" + esc(u.name) + " " + esc(u.symbol) + "</b> · " + sideLabel(draft.side)
       + " · " + draft.tenor + " 天</p>"
-      + "<p>名义 " + formatCoins(preview.notionalCents) + " 枚，行权价 " + formatPrice(u.price, u.currency) + "</p>"
-      + "<p>权利金 " + formatCoins(q.premiumCents) + " 枚，先托管。</p>"
-      + "<p>手续费 " + formatCoins(q.feeCents) + " 枚，确认后立即销毁。</p>"
-      + "<p>合计支出 <b>" + formatCoins(q.totalCents) + "</b> 枚。到期 " + esc(preview.expiry) + "，按收盘价现金结算。</p>";
+      + "<p>名义 " + coins(preview.notionalCents) + "，行权价 " + price(u.price) + "</p>"
+      + "<p>权利金 " + coins(q.premiumCents) + "，先托管。</p>"
+      + "<p>手续费 " + coins(q.feeCents) + "，确认后立即销毁。</p>"
+      + "<p>合计支出 <b>" + coins(q.totalCents) + "</b>。到期 " + esc(preview.expiry) + "，按收盘价现金结算。</p>";
     openSheet("确认开仓", body, "确认支付", function () {
       if (busy) return;
       busy = true;
@@ -536,7 +647,6 @@
       var result = T.openPosition(state, {
         symbol: again.underlying.symbol,
         name: again.underlying.name,
-        currency: again.underlying.currency,
         side: draft.side,
         tenor: Number(draft.tenor),
         notional_cents: again.notionalCents,
@@ -558,6 +668,42 @@
     });
   }
 
+  var SIM_MOVES = [-10, -5, 0, 5, 10];
+  var simMove = 0;
+  var simPosition = null;
+
+  function simSettlePrice(u) {
+    return Math.round(u.price * (1 + simMove / 100) * 10000) / 10000;
+  }
+
+  function renderSimBody() {
+    var position = simPosition;
+    var u = underlyingBySymbol(position.symbol);
+    var settle = simSettlePrice(u);
+    var payoff = T.payoffCents(position.side, position.strike, settle, position.notional_cents);
+    var pnl = payoff - position.premium_cents;
+    var html = "<p>测试用：不等到 " + esc(position.expiry_date) + "，现在就结算 <b>"
+      + esc(position.name) + " " + sideLabel(position.side) + "</b>。</p>"
+      + '<div class="k">假设到期时股价相对最新收盘</div><div class="sim-moves">';
+    SIM_MOVES.forEach(function (m) {
+      var on = m === simMove;
+      html += '<button type="button" class="chip' + (on ? " on" : "") + '" data-action="sim-move" data-value="' + m + '">'
+        + (m > 0 ? "涨 " + m + "%" : m < 0 ? "跌 " + (-m) + "%" : "不变") + "</button>";
+    });
+    html += "</div>"
+      + '<div class="kv sim-kv">'
+      + '<div><span class="k">行权价</span><b>' + price(position.strike) + "</b></div>"
+      + '<div><span class="k">结算价</span><b>' + price(settle) + "</b></div>"
+      + '<div><span class="k">赔付</span><b>' + coins(payoff) + "</b></div>"
+      + '<div><span class="k">净盈亏</span><b class="' + pnlClass(pnl) + '">' + coins(pnl, true) + "</b></div>"
+      + "</div>"
+      + "<p>" + (pnl > 0 ? "你赚了：系统<b>增发</b> " + coins(pnl) + " 给你。"
+        : pnl < 0 ? "你亏了：这 " + coins(-pnl) + " 会被<b>销毁</b>。" : "不赚不亏，不增发也不销毁。")
+      + "手续费下单时已销毁，不在这笔净盈亏里。</p>"
+      + '<p class="muted">「不变」= 按最新收盘价 ' + esc(u.as_of || "") + " 结算；平值期权这时赔付为 0，权利金整笔烧掉。正式到期仍等行情里出现到期日或之后的收盘价。</p>";
+    return html;
+  }
+
   function askTestSettle(id) {
     var position = null;
     state.positions.forEach(function (p) {
@@ -569,14 +715,9 @@
       toast("没有当前价，不能测试结算");
       return;
     }
-    var payoff = T.payoffCents(position.side, position.strike, u.price, position.notional_cents);
-    var pnl = payoff - position.premium_cents;
-    var body = "<p>这是测试，不会等到 " + esc(position.expiry_date) + "。</p>"
-      + "<p>按最新收盘价 " + formatPrice(u.price, u.currency) + "（" + esc(u.as_of || "") + "）立刻结算 "
-      + esc(position.name) + " " + sideLabel(position.side) + "。</p>"
-      + "<p>赔付 " + formatCoins(payoff) + " 枚，净盈亏 <b class=\"" + pnlClass(pnl) + "\">" + signedCoins(pnl) + "</b> 枚。手续费已经销毁，不在这笔净盈亏里。</p>"
-      + "<p class=\"muted\">现价等于行权价时，到期赔付就是 0，权利金会整笔烧掉。正式到期仍等行情里出现到期日或之后的收盘价。</p>";
-    openSheet("模拟快进", body, "按当前价结算", function () {
+    simPosition = position;
+    simMove = 0;
+    openSheet("模拟快进", renderSimBody(), "按这个价结算", function () {
       if (busy) return;
       busy = true;
       var live = underlyingBySymbol(position.symbol);
@@ -586,23 +727,28 @@
         toast("没有当前价，不能测试结算");
         return;
       }
+      var settle = simSettlePrice(live);
       var result = T.settlePosition(
         state,
         position.id,
-        live.price,
+        settle,
         live.as_of || todayLocal(),
         new Date().toISOString(),
-        true
+        true,
+        simMove ? "测试结算（假设" + (simMove > 0 ? "涨 " : "跌 ") + Math.abs(simMove) + "%）" : "测试结算（按最新收盘价）"
       );
       busy = false;
       closeSheet();
+      simPosition = null;
       if (!result.ok) {
         toast(result.error);
         return;
       }
+      result.position.sim_move_pct = simMove;
       save();
       render();
-      toast("测试结算完成，净盈亏 " + signedCoins(result.pnl_cents) + " 枚");
+      toast("测试结算完成，净盈亏 " + signedCoins(result.pnl_cents) + " 太空币"
+        + (result.minted_cents ? "（增发）" : result.burned_cents ? "（销毁）" : ""));
     });
   }
 
@@ -648,6 +794,11 @@
       if (!draft.symbol || !underlyingBySymbol(draft.symbol)) {
         draft.symbol = market.underlyings[0].symbol;
       }
+      var refunded = T.refundDelisted(state, market.underlyings, new Date().toISOString());
+      if (refunded.length) {
+        save();
+        toast(refunded.length + " 笔旧标的（ETF）已下架，权利金已退回钱包");
+      }
       var settled = T.autoSettle(state, market.underlyings, new Date().toISOString());
       if (settled.length) {
         save();
@@ -692,6 +843,25 @@
     if (action === "symbol") {
       draft.symbol = el.getAttribute("data-value");
       render();
+      var dir = document.querySelector(".seg");
+      if (dir && dir.scrollIntoView) dir.scrollIntoView({ block: "center", behavior: "smooth" });
+      return;
+    }
+    if (action === "sim-move") {
+      simMove = Number(el.getAttribute("data-value")) || 0;
+      if (simPosition) document.getElementById("sheet-body").innerHTML = renderSimBody();
+      return;
+    }
+    if (action === "market-tab") {
+      filter.market = el.getAttribute("data-value") || "ALL";
+      refreshFiltered();
+      return;
+    }
+    if (action === "clear-search") {
+      filter.query = "";
+      var box = document.querySelector(".stock-search");
+      if (box) { box.value = ""; box.focus(); }
+      refreshFiltered();
       return;
     }
     if (action === "side") {
@@ -723,6 +893,11 @@
   });
 
   document.body.addEventListener("input", function (event) {
+    if (event.target.classList && event.target.classList.contains("stock-search")) {
+      filter.query = event.target.value;
+      refreshFiltered();
+      return;
+    }
     if (event.target.id === "notional") {
       draft.notional = event.target.value;
       fillQuote();
