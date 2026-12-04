@@ -359,3 +359,6 @@ console.log("per 10,000 coins: premium " + (quote.premiumCents / 100).toFixed(2)
   a.strictEqual(T2.marketSession("CN", new Date("2026-12-07T04:00:00Z")).label, "午间休市");
   console.log("us 23/5 ok");
 })();
+
+require("./test_live.cjs");
+

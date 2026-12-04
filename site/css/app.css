@@ -637,3 +637,22 @@ main.has-dock { padding-bottom: 150px; }
 .guide h3 { font-size: 15px; color: var(--gold-2); margin: 14px 0 6px; }
 .guide h3:first-child { margin-top: 0; }
 .stamp { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 8px 2px 0; font-size: 13px; color: #cfd8dc; }
+.sr-px .price { font-size: inherit; font-weight: 700; }
+.live-badge {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.6;
+  color: #08131a;
+  background: linear-gradient(180deg, #f3d48a, #e2b657);
+  vertical-align: 1px;
+}
+.live-badge.delayed {
+  color: var(--gold-2);
+  background: transparent;
+  border: 1px solid rgba(226, 182, 87, 0.55);
+}

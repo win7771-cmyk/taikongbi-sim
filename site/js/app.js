@@ -230,17 +230,34 @@
     return "o/" + encodeURIComponent(symbol) + "/" + (side || draft.side) + "/" + (tenor || draft.tenor);
   }
 
-  function formatBjClock(iso) {
+  function formatBjClock(iso, withSec) {
     var d = new Date(iso);
     if (Number.isNaN(d.getTime())) return "";
     var bj = new Date(d.getTime() + 8 * 3600000);
     var p = function (n) { return String(n).padStart(2, "0"); };
-    return p(bj.getUTCMonth() + 1) + "-" + p(bj.getUTCDate()) + " " + p(bj.getUTCHours()) + ":" + p(bj.getUTCMinutes());
+    var out = p(bj.getUTCMonth() + 1) + "-" + p(bj.getUTCDate()) + " " + p(bj.getUTCHours()) + ":" + p(bj.getUTCMinutes());
+    if (withSec) out += ":" + p(bj.getUTCSeconds());
+    return out;
+  }
+
+  function liveBadge(u, marketId) {
+    var delayed = (u && u.live_delayed) || marketId === "HK";
+    if (u && u.live) {
+      return delayed
+        ? '<span class="live-badge delayed">延时</span>'
+        : '<span class="live-badge">实时</span>';
+    }
+    return "";
   }
 
   function priceStamp(u) {
-    if (u.price_kind === "live" && u.price_time) return "实时价 " + formatBjClock(u.price_time) + " 北京时间";
-    return "收盘价 " + (u.as_of || "");
+    var badge = liveBadge(u);
+    if (u.price_kind === "live" && u.price_time) {
+      var label = u.live_delayed ? "延时价" : "实时价";
+      return badge + " " + label + " " + formatBjClock(u.price_time, true) + " 北京时间";
+    }
+    if (u.price_time) return "快照 " + formatBjClock(u.price_time) + " 北京时间";
+    return "收盘价 " + esc(u.as_of || "");
   }
 
   function marketStamp(list, id) {
@@ -248,7 +265,11 @@
     var upd = market.market_updated_at && market.market_updated_at[id] ? market.market_updated_at[id] : market.updated_at;
     if (live.length) {
       var latest = live.map(function (u) { return u.price_time; }).sort().pop();
-      return "实时价 " + formatBjClock(latest) + " 北京时间 · 页面每 2 分钟自动刷新";
+      var delayed = live.some(function (u) { return u.live_delayed; }) || id === "HK";
+      var badge = delayed ? '<span class="live-badge delayed">延时</span>' : '<span class="live-badge">实时</span>';
+      var label = delayed ? "延时价" : "实时价";
+      var note = delayed ? " · 港股免费行情大约晚 15 分钟" : " · 约每 4 秒更新";
+      return badge + " " + label + " " + formatBjClock(latest, true) + " 北京时间" + note;
     }
     return "收盘价 " + esc(list[0] ? list[0].as_of : "") + " · 数据更新 " + formatBjClock(upd) + " 北京时间";
   }
@@ -316,9 +337,9 @@
   }
 
   function stockRow(u, extra) {
-    return '<button type="button" class="stock-row" data-action="open-order" data-value="' + esc(u.symbol) + '">'
+    return '<button type="button" class="stock-row" data-action="open-order" data-value="' + esc(u.symbol) + '" data-symbol="' + esc(u.symbol) + '">'
       + '<span class="sr-name"><b>' + esc(u.name) + '</b><small>' + esc(u.symbol) + " · " + esc((marketMeta(u.market) || {}).title || "") + (u.group === "ADR" ? " 中概股" : "") + "</small></span>"
-      + '<span class="sr-px">' + price(u.price) + changeBadge(u) + "</span>"
+      + '<span class="sr-px"><span class="price">' + price(u.price) + "</span>" + changeBadge(u) + "</span>"
       + (extra || "")
       + "</button>";
   }
@@ -447,7 +468,7 @@
       + '<div class="px"><div class="price">' + price(u.price) + "</div>" + changeBadge(u) + "</div></div>"
       + optionGrid(u)
       + '<p class="muted hint">权利金占名义本金的比例 · 手续费另收 0.2% · σ ' + formatSigma(u.sigma) + " " + esc(u.sigma_label || "")
-      + (u.stale ? " · 沿用上次数据" : "") + " · " + esc(priceStamp(u)) + "</p>"
+      + (u.stale ? " · 沿用上次数据" : "") + ' · <span class="live-stamp">' + priceStamp(u) + "</span></p>"
       + "</article>";
   }
 
@@ -461,7 +482,7 @@
       + '<span class="status ' + (s.open ? "status-open" : "status-closed") + '"><i></i>' + esc(m.title + s.label) + "</span></section>";
     html += '<div class="stamp"><span id="market-stamp">' + marketStamp(list, m.id) + '</span><button type="button" class="link" data-action="reload-market">刷新</button></div>';
     html += '<p class="muted hint">不含节假日。模拟盘任何时间都能下单，行权价 = 下单时的最新价'
-      + (m.id === "US" ? "（美股交易时段约每 15 分钟更新一次）" : "") + "。</p>";
+      + (m.id === "HK" ? "（港股免费行情大约晚 15 分钟）" : "（页面打开时约每 4 秒更新）") + "。</p>";
     html += renderMovers(list, 3, m.title + "涨跌榜");
     if (m.id === "US") {
       var us = list.filter(function (u) { return u.group !== "ADR"; });
@@ -507,10 +528,10 @@
     var back = u ? "m/" + u.market : "";
     var html = '<div class="pagebar"><button type="button" class="back" data-action="back" data-value="' + esc(back) + '">‹ 返回</button><h1>下单</h1></div>';
     if (!u) return html + '<section class="card empty">找不到这只股票。<div class="card-actions"><button type="button" class="primary" data-action="goto" data-value="">回首页</button></div></section>';
-    html += '<section class="card order-stock"><div class="card-head"><div><div class="name">' + esc(u.name) + '</div><div class="symbol">'
+    html += '<section class="card order-stock" data-symbol="' + esc(u.symbol) + '"><div class="card-head"><div><div class="name">' + esc(u.name) + '</div><div class="symbol">'
       + esc(u.symbol) + " · " + esc(marketMeta(u.market).title) + "</div></div>"
       + '<div class="px"><div class="price">' + price(u.price) + "</div>" + changeBadge(u) + "</div></div>"
-      + '<p class="muted hint">行权价 = 最新价 ' + esc(T.formatPriceCoins(u.price)) + "（平值）· " + esc(priceStamp(u)) + " · σ " + formatSigma(u.sigma) + " " + esc(u.sigma_label || "") + "</p></section>";
+      + '<p class="muted hint">行权价 = 最新价 <span class="strike-px">' + esc(T.formatPriceCoins(u.price)) + '</span>（平值）· <span class="live-stamp">' + priceStamp(u) + "</span> · σ " + formatSigma(u.sigma) + " " + esc(u.sigma_label || "") + "</p></section>";
     html += '<div class="step">① 选期权</div><div class="optgrid order-grid">';
     [15, 30].forEach(function (days) {
       ["call", "put"].forEach(function (side) {
@@ -571,19 +592,27 @@
     note.innerHTML = "权利金 " + coins(q.premiumCents) + " + 手续费 " + coins(q.feeCents) + " · 最多亏这么多";
   }
 
+  function pricesDiffer(a, b) {
+    if (!(a > 0) || !(b > 0)) return a !== b;
+    return Math.abs(a - b) / Math.max(a, b) > 1e-6 && Math.abs(a - b) >= 5e-5;
+  }
+
   async function placeOrder() {
     if (busy) return;
     var cur = underlyingBySymbol(draft.symbol);
-    var sess = cur ? T.marketSession(cur.market, new Date()) : null;
-    if (sess && sess.open && Date.now() - lastMarketFetch > 20000) {
-      var btn = document.getElementById("submit-order");
+    var shown = cur && cur.price;
+    var btn = document.getElementById("submit-order");
+    if (cur && window.TKB_LIVE) {
       if (btn) { btn.disabled = true; btn.textContent = "正在取最新价…"; }
       busy = true;
-      await loadMarket(false, true);
+      try {
+        var ticks = await TKB_LIVE.fetchQuotes([cur]);
+        applyTicks(ticks);
+      } catch (ignore) { /* keep the last tick or the snapshot */ }
       busy = false;
       var fresh = underlyingBySymbol(draft.symbol);
-      if (fresh && cur && fresh.price !== cur.price) {
-        render();
+      if (fresh && shown && pricesDiffer(fresh.price, shown)) {
+        patchVisibleQuotes();
         toast("价格已更新为 " + T.formatPriceCoins(fresh.price) + "，请看一眼费用再支付");
         return;
       }
@@ -619,7 +648,7 @@
   function renderGuide() {
     return '<div class="pagebar"><h1>玩法说明</h1></div>'
       + '<section class="panel guide">'
-      + "<h3>买的是什么</h3><p>平值欧式期权：行权价 = 下单时的最近收盘价。只做 15 天和 30 天，到期按收盘价现金结算。系统是唯一对手方，不对冲。</p>"
+      + "<h3>买的是什么</h3><p>平值欧式期权：行权价 = 下单时的最新价。只做 15 天和 30 天，到期按收盘价现金结算。系统是唯一对手方，不对冲。</p>"
       + "<h3>价格怎么算</h3><p class=\"formula\">权利金比例 = 0.4 × σ × √(天数/365) × 1.08</p>"
       + "<p>σ 是年化波动率：美股和中概股用期权链的平值隐含波动率，A股和港股用 90 个交易日已实现波动率。1.08 是 8% 保证金。看涨和看跌价格相同。</p>"
       + "<p>例：σ = 24%、15 天 → 权利金 2.10%。名义 10,000 → 权利金 210.18，手续费 20.00，合计支付 230.18。</p>"
@@ -628,8 +657,9 @@
       + "<h3>增发和销毁</h3><p>你净赚（赔付 − 权利金 &gt; 0），系统增发同样数量的太空币给你；你净亏，就把亏掉的销毁。手续费始终另外销毁。</p>"
       + "<h3>太空币计价</h3><p>股价 1:1 记为太空币，不换汇：茅台 1000 元 = 1000 太空币，腾讯 700 港元 = 700 太空币，英伟达 500 美元 = 500 太空币。</p>"
       + "<h3>交易时间（北京时间）</h3><p>A股 9:30–11:30、13:00–15:00；港股 9:30–12:00、13:00–16:00；美股 21:30–次日04:00（夏令时）/ 22:30–次日05:00（冬令时）。周末休市，节假日不单独标出。</p>"
-      + "<h3>行情</h3><p>行情更新 " + esc(market ? formatUpdated(market.updated_at) : "—") + (marketFromCache ? " · 本机缓存" : "")
-      + '。工作日每 4 小时刷新一次。</p><button type="button" class="ghost" data-action="reload-market">刷新行情</button>'
+      + "<h3>行情</h3><p>页面打开时，浏览器直接向腾讯行情约每 4 秒取一次最新价（只更新价格和涨跌幅；波动率仍用快照）。港股免费行情大约晚 15 分钟。取不到时退回快照。"
+      + " 快照更新 " + esc(market ? formatUpdated(market.updated_at) : "—") + (marketFromCache ? " · 本机缓存" : "")
+      + '。</p><button type="button" class="ghost" data-action="reload-market">刷新快照</button>'
       + "<h3>测试</h3><p>持仓里的「模拟快进」可以不等到期，假设股价涨跌 0 / ±5% / ±10% 立刻结算，看增发和销毁怎么走。</p>"
       + '<p class="muted">模拟游戏，虚拟币，不涉及真钱。存档只在这台手机浏览器的 localStorage 里。</p>'
       + "</section>";
@@ -642,20 +672,20 @@
     var today = todayLocal();
     var daysLeft = T.daysBetween(today, p.expiry_date);
     var mtm = spot && sigma > 0 ? T.markCents(p, spot, sigma, today) : null;
-    var html = '<article class="card">';
+    var html = '<article class="card pos-open" data-symbol="' + esc(p.symbol) + '" data-pos="' + esc(p.id) + '">';
     html += '<div class="pos-title">' + esc(p.name) + " · " + sideLabel(p.side) + " · " + p.tenor + "天</div>";
     html += '<div class="meta">' + esc(p.symbol) + " · 开仓 " + esc(p.opened_on) + "</div>";
     html += '<div class="kv">'
       + "<div><span class=\"k\">名义</span><b>" + coins(p.notional_cents) + "</b></div>"
       + "<div><span class=\"k\">权利金</span><b>" + coins(p.premium_cents) + "</b></div>"
       + "<div><span class=\"k\">行权价</span><b>" + price(p.strike) + "</b></div>"
-      + "<div><span class=\"k\">现价</span><b>" + (spot ? price(spot) : "—") + "</b></div>"
+      + "<div><span class=\"k\">现价</span><b class=\"pos-spot\">" + (spot ? price(spot) : "—") + "</b></div>"
       + "<div><span class=\"k\">到期</span><b>" + esc(p.expiry_date) + "</b></div>"
       + "<div><span class=\"k\">剩余</span><b>" + (daysLeft >= 0 ? daysLeft + " 天" : "已过期") + "</b></div>";
     if (mtm != null) {
       var pnl = mtm - p.premium_cents;
-      html += "<div><span class=\"k\">估值</span><b>" + coins(mtm) + "</b></div>"
-        + "<div><span class=\"k\">浮动盈亏</span><b class=\"" + pnlClass(pnl) + "\">" + coins(pnl, true) + "</b></div>";
+      html += "<div><span class=\"k\">估值</span><b class=\"pos-mtm\">" + coins(mtm) + "</b></div>"
+        + "<div><span class=\"k\">浮动盈亏</span><b class=\"pos-pnl " + pnlClass(pnl) + "\">" + coins(pnl, true) + "</b></div>";
     }
     html += "</div>";
     if (daysLeft < 0) {
@@ -980,24 +1010,170 @@
     }
     if (silent && route.view === "order" && document.activeElement && document.activeElement.id === "notional") {
       fillBill();
+      scheduleLive(200);
       return;
     }
     render();
+    scheduleLive(200);
   }
 
   function anyMarketOpen() {
     return MARKETS.some(function (m) { var s = T.marketSession(m.id, new Date()); return s && s.open; });
   }
 
-  // While any market is open, quietly re-read market.json every 2 minutes
-  // (the US file is rebuilt about every 15 minutes during the session).
+  var OPEN_POLL_MS = 4000;
+  var CLOSED_POLL_MS = 120000;
+  var liveCtl = { timer: null, inflight: false, fails: 0 };
+
+  function symbolsToPoll() {
+    if (!market || !market.underlyings) return [];
+    if (document.hidden) return [];
+    if (route.view === "home") return market.underlyings.slice();
+    if (route.view === "market") {
+      return market.underlyings.filter(function (u) { return u.market === route.market; });
+    }
+    if (route.view === "order") {
+      var one = underlyingBySymbol(draft.symbol);
+      return one ? [one] : [];
+    }
+    if (route.view === "positions") {
+      var wanted = {};
+      state.positions.forEach(function (p) { if (p.status === "open") wanted[p.symbol] = true; });
+      return market.underlyings.filter(function (u) { return wanted[u.symbol]; });
+    }
+    return [];
+  }
+
+  function applyTicks(ticks) {
+    if (!ticks || !market) return false;
+    var changed = false;
+    market.underlyings.forEach(function (u) {
+      var t = ticks[u.symbol];
+      if (!t || !(t.price > 0)) return;
+      var same = !pricesDiffer(u.price, t.price)
+        && (!t.prev || !pricesDiffer(u.prev_close, t.prev))
+        && u.price_time === t.time
+        && !!u.live;
+      if (same) return;
+      u.price = t.price;
+      if (t.prev > 0) u.prev_close = t.prev;
+      if (t.time) u.price_time = t.time;
+      u.price_kind = "live";
+      u.live = true;
+      u.live_delayed = !!t.delayed;
+      changed = true;
+    });
+    return changed;
+  }
+
+  function patchVisibleQuotes() {
+    if (!market) return;
+    document.querySelectorAll("[data-symbol]").forEach(function (el) {
+      var u = underlyingBySymbol(el.getAttribute("data-symbol"));
+      if (!u) return;
+      var pEl = el.querySelector(".price");
+      if (pEl) pEl.innerHTML = price(u.price);
+      var cEl = el.querySelector(".change");
+      if (cEl) {
+        var chg = changeInfo(u.price, u.prev_close);
+        cEl.className = "change " + (chg ? chg.cls : "flat");
+        cEl.textContent = chg ? chg.text : "—";
+      }
+      var st = el.querySelector(".live-stamp");
+      if (st) st.innerHTML = priceStamp(u);
+      var strike = el.querySelector(".strike-px");
+      if (strike) strike.textContent = T.formatPriceCoins(u.price);
+    });
+    var ms = document.getElementById("market-stamp");
+    if (ms && route.view === "market") {
+      var list = market.underlyings.filter(function (u) { return u.market === route.market; });
+      ms.innerHTML = marketStamp(list, route.market);
+    }
+    if (route.view === "order") fillBill();
+    if (route.view === "positions") {
+      document.querySelectorAll(".pos-open[data-pos]").forEach(function (el) {
+        var id = Number(el.getAttribute("data-pos"));
+        var pos = null;
+        state.positions.forEach(function (p) { if (p.id === id) pos = p; });
+        if (!pos) return;
+        var u = underlyingBySymbol(pos.symbol);
+        var spot = u && u.price > 0 ? u.price : null;
+        var sigma = u && u.sigma > 0 ? u.sigma : pos.sigma;
+        var spotEl = el.querySelector(".pos-spot");
+        if (spotEl) spotEl.innerHTML = spot ? price(spot) : "—";
+        if (spot && sigma > 0) {
+          var mtm = T.markCents(pos, spot, sigma, todayLocal());
+          var pnl = mtm - pos.premium_cents;
+          var mtmEl = el.querySelector(".pos-mtm");
+          var pnlEl = el.querySelector(".pos-pnl");
+          if (mtmEl) mtmEl.innerHTML = coins(mtm);
+          if (pnlEl) { pnlEl.className = "pos-pnl " + pnlClass(pnl); pnlEl.innerHTML = coins(pnl, true); }
+        }
+      });
+    }
+    // Rebuild movers rows if the ranking changed, otherwise prices were already patched.
+    var box = document.querySelector(".movers .rows");
+    if (box && (route.view === "home" || route.view === "market")) {
+      var src = route.view === "market"
+        ? market.underlyings.filter(function (u) { return u.market === route.market; })
+        : market.underlyings;
+      var rows = T.topMovers(src, route.view === "home" ? 5 : 3, moversDir);
+      var nowIds = rows.map(function (u) { return u.symbol; }).join(",");
+      var oldIds = Array.prototype.map.call(box.querySelectorAll("[data-symbol]"), function (el) { return el.getAttribute("data-symbol"); }).join(",");
+      if (nowIds !== oldIds) {
+        box.innerHTML = rows.map(function (u, i) { return stockRow(u, '<span class="rank">' + (i + 1) + "</span>"); }).join("");
+      }
+    }
+  }
+
+  function pollDelay(list) {
+    if (!list.length) return CLOSED_POLL_MS;
+    var now = new Date();
+    var open = list.some(function (u) {
+      var s = T.marketSession(u.market, now);
+      return s && s.open;
+    });
+    if (open) return OPEN_POLL_MS;
+    if (liveCtl.fails >= 3) return CLOSED_POLL_MS;
+    return CLOSED_POLL_MS;
+  }
+
+  function scheduleLive(ms) {
+    clearTimeout(liveCtl.timer);
+    liveCtl.timer = setTimeout(tickLive, ms);
+  }
+
+  function tickLive() {
+    if (liveCtl.inflight) return;
+    if (document.hidden) return;
+    if (!window.TKB_LIVE || !market) { scheduleLive(OPEN_POLL_MS); return; }
+    var list = symbolsToPoll();
+    if (!list.length) { scheduleLive(OPEN_POLL_MS); return; }
+    liveCtl.inflight = true;
+    TKB_LIVE.fetchQuotes(list).then(function (ticks) {
+      liveCtl.fails = 0;
+      if (applyTicks(ticks)) patchVisibleQuotes();
+    }).catch(function () {
+      liveCtl.fails += 1;
+    }).then(function () {
+      liveCtl.inflight = false;
+      scheduleLive(pollDelay(list));
+    });
+  }
+
+  // Snapshot backup: quietly re-read market.json every 2 minutes while a market is open.
   setInterval(function () {
     if (document.hidden || !anyMarketOpen()) return;
     if (Date.now() - lastMarketFetch < 110000) return;
     loadMarket(false, true);
   }, 30000);
   document.addEventListener("visibilitychange", function () {
-    if (!document.hidden && Date.now() - lastMarketFetch > 60000) loadMarket(false, true);
+    if (document.hidden) {
+      clearTimeout(liveCtl.timer);
+      return;
+    }
+    tickLive();
+    if (Date.now() - lastMarketFetch > 60000) loadMarket(false, true);
   });
 
   document.body.addEventListener("click", function (event) {
@@ -1105,4 +1281,13 @@
   }
   render();
   loadMarket(false);
+  scheduleLive(400);
+
+  // Read-only snapshot for QA / debugging. Does not change behaviour.
+  window.__tkbQuotes = function () {
+    if (!market || !market.underlyings) return [];
+    return market.underlyings.map(function (u) {
+      return { symbol: u.symbol, name: u.name, market: u.market, price: u.price, prev_close: u.prev_close, sigma: u.sigma, live: !!u.live, live_delayed: !!u.live_delayed, price_time: u.price_time || null };
+    });
+  };
 })();
