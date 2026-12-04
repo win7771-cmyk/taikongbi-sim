@@ -45,7 +45,7 @@
     return value.toLocaleString("zh-CN", { minimumFractionDigits: 8, maximumFractionDigits: 8 });
   }
 
-  var COIN_ICON = '<img class="tkb" src="coin-mini.svg?v=1" alt="太空币" width="16" height="16">';
+  var COIN_ICON = '<img class="tkb" src="coin-mini.svg?v=2" alt="太空币" width="16" height="16">';
 
   /** Amount in 太空币 with the coin icon. cents are integer 1/100 coins. */
   function coins(cents, signed) {
