@@ -1,5 +1,10 @@
 {
-  "updated_at": "2026-12-04T06:56:56Z",
+  "updated_at": "2026-12-04T10:27:45Z",
+  "market_updated_at": {
+    "CN": "2026-12-04T06:56:56Z",
+    "HK": "2026-12-04T06:56:56Z",
+    "US": "2026-12-04T10:27:45Z"
+  },
   "note": "Play-money snapshot for the 太空币 simulator. sigma is annualized. iv = ATM implied vol from yfinance option_chain. rv = 90-trading-day realized vol (sample stdev of log returns × sqrt(252)).",
   "failures": [],
   "underlyings": [
@@ -19902,6 +19907,8 @@
       "price": 346.85,
       "prev_close": 350.95,
       "as_of": "2026-12-03",
+      "price_kind": "close",
+      "price_time": null,
       "sigma": 0.233663,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
@@ -19948,7 +19955,7 @@
         },
         {
           "date": "2026-04-29",
-          "close": 269.4839
+          "close": 269.484
         },
         {
           "date": "2026-04-30",
@@ -20565,6 +20572,8 @@
       "price": 150.57,
       "prev_close": 151.72,
       "as_of": "2026-12-03",
+      "price_kind": "close",
+      "price_time": null,
       "sigma": 0.553809,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
@@ -20599,7 +20608,7 @@
         },
         {
           "date": "2026-04-24",
-          "close": 207.4634
+          "close": 207.4635
         },
         {
           "date": "2026-04-27",
@@ -20611,7 +20620,7 @@
         },
         {
           "date": "2026-04-29",
-          "close": 208.4397
+          "close": 208.4396
         },
         {
           "date": "2026-04-30",
@@ -20651,7 +20660,7 @@
         },
         {
           "date": "2026-05-13",
-          "close": 224.9555
+          "close": 224.9554
         },
         {
           "date": "2026-05-14",
@@ -20759,7 +20768,7 @@
         },
         {
           "date": "2026-06-23",
-          "close": 199.4975
+          "close": 199.4976
         },
         {
           "date": "2026-06-24",
@@ -20827,7 +20836,7 @@
         },
         {
           "date": "2026-07-17",
-          "close": 202.2601
+          "close": 202.26
         },
         {
           "date": "2026-07-20",
@@ -20907,7 +20916,7 @@
         },
         {
           "date": "2026-08-14",
-          "close": 224.5494
+          "close": 224.5495
         },
         {
           "date": "2026-08-17",
@@ -21228,6 +21237,8 @@
       "price": 424.76,
       "prev_close": 424.59,
       "as_of": "2026-12-03",
+      "price_kind": "close",
+      "price_time": null,
       "sigma": 0.452547,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
@@ -21891,6 +21902,8 @@
       "price": 467.11,
       "prev_close": 476.54,
       "as_of": "2026-12-03",
+      "price_kind": "close",
+      "price_time": null,
       "sigma": 0.323988,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
@@ -21913,7 +21926,7 @@
         },
         {
           "date": "2026-04-21",
-          "close": 421.6336
+          "close": 421.6335
         },
         {
           "date": "2026-04-22",
@@ -21945,7 +21958,7 @@
         },
         {
           "date": "2026-05-01",
-          "close": 411.9715
+          "close": 411.9714
         },
         {
           "date": "2026-05-04",
@@ -21989,7 +22002,7 @@
         },
         {
           "date": "2026-05-18",
-          "close": 421.0172
+          "close": 421.0173
         },
         {
           "date": "2026-05-19",
@@ -22554,6 +22567,8 @@
       "price": 258.78,
       "prev_close": 262.47,
       "as_of": "2026-12-03",
+      "price_kind": "close",
+      "price_time": null,
       "sigma": 0.344337,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
@@ -23217,6 +23232,8 @@
       "price": 627.51,
       "prev_close": 646.3,
       "as_of": "2026-12-03",
+      "price_kind": "close",
+      "price_time": null,
       "sigma": 0.392162,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
@@ -23880,6 +23897,8 @@
       "price": 291.71,
       "prev_close": 291.63,
       "as_of": "2026-12-03",
+      "price_kind": "close",
+      "price_time": null,
       "sigma": 0.346107,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
@@ -24543,6 +24562,8 @@
       "price": 490.43,
       "prev_close": 457.75,
       "as_of": "2026-12-03",
+      "price_kind": "close",
+      "price_time": null,
       "sigma": 0.674181,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
@@ -25206,6 +25227,8 @@
       "price": 87.26,
       "prev_close": 88.24,
       "as_of": "2026-12-03",
+      "price_kind": "close",
+      "price_time": null,
       "sigma": 0.430613,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
@@ -25869,6 +25892,8 @@
       "price": 85.33,
       "prev_close": 86.88,
       "as_of": "2026-12-03",
+      "price_kind": "close",
+      "price_time": null,
       "sigma": 0.327694,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
@@ -26532,6 +26557,8 @@
       "price": 25.3,
       "prev_close": 25.57,
       "as_of": "2026-12-03",
+      "price_kind": "close",
+      "price_time": null,
       "sigma": 0.328817,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
@@ -27195,6 +27222,8 @@
       "price": 65.54,
       "prev_close": 66.06,
       "as_of": "2026-12-03",
+      "price_kind": "close",
+      "price_time": null,
       "sigma": 0.487972,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
@@ -27858,6 +27887,8 @@
       "price": 2.5,
       "prev_close": 2.52,
       "as_of": "2026-12-03",
+      "price_kind": "close",
+      "price_time": null,
       "sigma": 0.664481,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
@@ -28521,6 +28552,8 @@
       "price": 11.73,
       "prev_close": 11.77,
       "as_of": "2026-12-03",
+      "price_kind": "close",
+      "price_time": null,
       "sigma": 0.72342,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
@@ -29184,6 +29217,8 @@
       "price": 8.24,
       "prev_close": 8.33,
       "as_of": "2026-12-03",
+      "price_kind": "close",
+      "price_time": null,
       "sigma": 0.452266,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",

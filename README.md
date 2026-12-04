@@ -96,3 +96,11 @@ node tests/test_pricing.cjs
 静态文件在 `site/`。推到 `main` 后，`.github/workflows/pages.yml` 把这个目录推到 `gh-pages` 分支根目录，GitHub Pages 从那里发布。站点根就是 `site/` 的内容，所以页面里用相对路径 `data/market.json`，对应：
 
 https://win7771-cmyk.github.io/taikongbi-sim/data/market.json
+
+## 行情刷新与交易时间
+
+- 全市场：`.github/workflows/refresh-market.yml`，每 4 小时（UTC 0/4/8/12/16/20 点，周一到周五）刷新并提交到 main，再发布到 gh-pages。
+- 美股盘中：`.github/workflows/refresh-us-intraday.yml`，每 15 分钟一次（`python scripts/refresh_market.py --markets US`），只发布到 gh-pages，不提交 main。守卫步骤只在美股交易时段运行。
+- 盘中当天还没走完的日线不进 `history`（结算、历史波动率只用完整收盘价），最新 1 分钟价作为 `price`（`price_kind: "live"`，`price_time` 为 UTC）。
+- 交易时间配置在一处：`site/js/pricing.js` 的 `MARKET_CONFIG` / `US_24H`，和 `scripts/market_math.py` 的 `US_24H`（两边保持一致）。
+- 美股 23/5：从美东 2026-12-06（周日）21:00 起（`US_24H.effective = 2026-12-07T02:00:00Z`），周日 21:00 至周五 20:00（美东），每天 20:00–21:00 暂停。北京时间冬令时：周一 10:00 至周六 09:00，每天 09:00–10:00 暂停。状态：盘前/盘中/盘后/夜盘/暂停/休市。关掉或改日期只改 `US_24H` 一行。节假日暂不建模。

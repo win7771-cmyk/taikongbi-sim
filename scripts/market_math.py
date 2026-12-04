@@ -264,3 +264,95 @@ def trim_history(rows: Sequence[dict], limit: int = HISTORY_LIMIT) -> list[dict]
     if limit > 0:
         ordered = ordered[-limit:]
     return ordered
+
+
+# ---- trading sessions (used to keep partial daily bars out of settlement) ----
+
+# US equities move to 23/5 trading from Sunday 2026-12-06 21:00 ET
+# (= 2026-12-07T02:00:00Z): Sun 21:00 ET -> Fri 20:00 ET, daily 20:00-21:00 ET
+# pause. Daily bars (and settlement) still use the regular 16:00 ET close.
+# Keep in step with US_24H in site/js/pricing.js.
+US_24H = {"enabled": True, "effective": "2026-12-07T02:00:00Z"}
+
+SESSION_CLOSE = {
+    # market: (IANA zone, close hour, close minute, open hour, open minute) - regular session
+    "CN": ("Asia/Shanghai", 15, 0, 9, 30),
+    "HK": ("Asia/Hong_Kong", 16, 0, 9, 30),
+    "US": ("America/New_York", 16, 0, 9, 30),
+}
+
+
+def us_24h_active(now_utc) -> bool:
+    from datetime import datetime, timezone
+
+    eff = datetime.strptime(US_24H["effective"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    return bool(US_24H["enabled"]) and now_utc >= eff
+
+
+def us_extended_open(now_utc) -> bool:
+    """True inside the US 23/5 window (any of 夜盘/盘前/盘中/盘后) once it is active."""
+    from zoneinfo import ZoneInfo
+
+    if not us_24h_active(now_utc):
+        return False
+    et = now_utc.astimezone(ZoneInfo("America/New_York"))
+    m = et.hour * 60 + et.minute
+    wd = et.weekday()  # Mon=0 .. Sun=6
+    if wd == 5:
+        return False
+    if wd == 6:
+        return m >= 21 * 60
+    if 20 * 60 <= m < 21 * 60:
+        return False
+    if wd == 4 and m >= 20 * 60:
+        return False
+    return True
+
+
+def us_refresh_due(now_utc, grace_minutes: int = 20) -> bool:
+    """Should the intraday US job run now? Regular session (+grace after the close),
+    or anywhere in the 23/5 window once that is active."""
+    from datetime import timedelta
+
+    if us_extended_open(now_utc):
+        return True
+    if session_info("US", now_utc)["in_session"]:
+        return True
+    earlier = now_utc - timedelta(minutes=grace_minutes)
+    return session_info("US", earlier)["in_session"]
+
+
+def session_info(market: str, now_utc) -> dict:
+    """Local trading date and whether today's session is still running or done.
+
+    Holidays are not modelled; weekends are. `now_utc` is an aware datetime.
+    """
+    from zoneinfo import ZoneInfo
+
+    zone, ch, cm, oh, om = SESSION_CLOSE[market]
+    local = now_utc.astimezone(ZoneInfo(zone))
+    minutes = local.hour * 60 + local.minute
+    weekday = local.weekday() < 5
+    opened = weekday and minutes >= oh * 60 + om
+    closed = (not weekday) or minutes >= ch * 60 + cm
+    return {
+        "local_date": local.strftime("%Y-%m-%d"),
+        "in_session": opened and not closed,
+        "closed_for_day": closed,
+    }
+
+
+def split_partial(history: Sequence[dict], market: str, now_utc):
+    """Split off today's still-forming daily bar.
+
+    Returns (completed_rows, partial_row_or_None). A bar dated today in the
+    market's own zone counts as partial until that day's close.
+    """
+    rows = list(history)
+    if not rows:
+        return rows, None
+    info = session_info(market, now_utc)
+    last = rows[-1]
+    if last["date"] == info["local_date"] and not info["closed_for_day"]:
+        return rows[:-1], last
+    return rows, None

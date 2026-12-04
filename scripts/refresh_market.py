@@ -7,9 +7,15 @@ usable. A-share and HK stocks, and any US name whose option chain fails, use
 90-trading-day realized vol and are labeled as such. Prices are local-market
 numbers used 1:1 as 太空币 (no FX conversion), so no currency is stored.
 
+While a market is open, today's still-forming daily bar is kept out of
+`history` (settlement and realized vol use completed closes only) and the
+latest 1-minute price is used as `price` (`price_kind` = "live",
+`price_time` = UTC time of that bar).
+
 Run from the repo root:
 
-    python3 scripts/refresh_market.py
+    python3 scripts/refresh_market.py                 # all markets
+    python3 scripts/refresh_market.py --markets US    # US only (intraday)
 """
 
 from __future__ import annotations
@@ -204,15 +210,67 @@ def fetch_atm_iv_once(symbol: str, spot: float):
     return vendor
 
 
-def build_symbol(meta: dict, previous: dict | None) -> dict:
+def fetch_intraday(symbol: str, prepost: bool = False):
+    """Latest 1-minute bar today: (price, utc_iso) or None."""
+    import yfinance as yf
+
+    for attempt in range(2):
+        try:
+            frame = yf.Ticker(symbol).history(period="1d", interval="1m", prepost=prepost, auto_adjust=True, actions=False)
+            if frame is None or getattr(frame, "empty", True):
+                return None
+            frame = frame.dropna(subset=["Close"])
+            if frame.empty:
+                return None
+            ts = frame.index[-1]
+            price = float(frame["Close"].iloc[-1])
+            if not price > 0:
+                return None
+            return price, ts.tz_convert("UTC").strftime("%Y-%m-%dT%H:%M:%SZ")
+        except Exception as exc:  # noqa: BLE001
+            print(f"  intraday attempt {attempt + 1} failed: {exc}")
+            time.sleep(1.5)
+    return None
+
+
+def us_close_utc(day: str) -> str:
+    from zoneinfo import ZoneInfo
+
+    local = datetime.strptime(day, "%Y-%m-%d").replace(hour=16, tzinfo=ZoneInfo("America/New_York"))
+    return local.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def build_symbol(meta: dict, previous: dict | None, now_utc=None) -> dict:
     symbol = meta["symbol"]
     print(f"fetch {symbol}")
+    now_utc = now_utc or datetime.now(timezone.utc)
     hist = fetch_history(symbol)
-    history = rows_from_frame(hist)
+    rows = rows_from_frame(hist)
+    # Today's daily bar is still forming while the market is open. Keep it out of
+    # `history` (used for settlement and realized vol) and use it only as the live price.
+    history, partial = market_math.split_partial(rows, meta["market"], now_utc)
     if len(history) < 10:
         raise RuntimeError(f"{symbol} returned only {len(history)} closes")
-    price = history[-1]["close"]
-    prev_close = history[-2]["close"] if len(history) > 1 else None
+    price_kind = "close"
+    price_time = None
+    if partial:
+        price = partial["close"]
+        price_kind = "live"
+        live = fetch_intraday(symbol, prepost=False)
+        if live:
+            price, price_time = live
+        prev_close = history[-1]["close"]
+    else:
+        price = history[-1]["close"]
+        prev_close = history[-2]["close"] if len(history) > 1 else None
+        if meta["market"] == "US" and market_math.us_extended_open(now_utc):
+            # 23/5: outside the regular session use the latest extended-hours trade
+            # if it is newer than the last regular close (16:00 ET on that date).
+            live = fetch_intraday(symbol, prepost=True)
+            if live and live[1] > us_close_utc(history[-1]["date"]):
+                price, price_time = live
+                price_kind = "live"
+                prev_close = history[-1]["close"]
     closes = [row["close"] for row in history]
     rv = market_math.realized_vol(closes, market_math.RV_WINDOW)
     iv_info = None
@@ -263,6 +321,8 @@ def build_symbol(meta: dict, previous: dict | None) -> dict:
         "price": round(price, 4),
         "prev_close": None if prev_close is None else round(prev_close, 4),
         "as_of": history[-1]["date"],
+        "price_kind": price_kind,
+        "price_time": price_time or now_utc.strftime("%Y-%m-%dT%H:%M:%SZ") if price_kind == "live" else None,
         "sigma": round(float(sigma), 6),
         "sigma_source": source,
         "sigma_label": label,
@@ -294,13 +354,21 @@ def stale_copy(previous: dict, error: str) -> dict:
     return kept
 
 
-def refresh(path: Path = DEFAULT_OUT) -> dict:
+def refresh(path: Path = DEFAULT_OUT, markets: set[str] | None = None) -> dict:
+    """Refresh every symbol, or only those in `markets` (e.g. {"US"}).
+
+    Symbols outside `markets` are copied unchanged from the existing file.
+    """
     previous = load_previous(path)
     underlyings = []
     failures = []
+    now_utc = datetime.now(timezone.utc)
     for meta in UNDERLYINGS:
+        if markets and meta["market"] not in markets and meta["symbol"] in previous:
+            underlyings.append(previous[meta["symbol"]])
+            continue
         try:
-            underlyings.append(build_symbol(meta, previous.get(meta["symbol"])))
+            underlyings.append(build_symbol(meta, previous.get(meta["symbol"]), now_utc))
         except Exception as exc:  # noqa: BLE001
             traceback.print_exc()
             failures.append(meta["symbol"])
@@ -315,12 +383,29 @@ def refresh(path: Path = DEFAULT_OUT) -> dict:
         missing = [m["symbol"] for m in UNDERLYINGS if m["symbol"] not in {u["symbol"] for u in underlyings}]
         raise SystemExit(f"refusing to write incomplete market.json, missing {missing}")
 
-    fresh = [u for u in underlyings if not u.get("stale")]
+    fresh = [
+        u for u in underlyings
+        if not u.get("stale") and (not markets or u.get("market") in markets)
+    ]
     if not fresh:
         raise SystemExit("every symbol failed and nothing new was written")
 
+    old_meta = {}
+    if path.exists():
+        try:
+            old_doc = json.loads(path.read_text(encoding="utf-8"))
+            old_meta = old_doc.get("market_updated_at") or {
+                m: old_doc.get("updated_at") for m in ("CN", "HK", "US") if old_doc.get("updated_at")
+            }
+        except json.JSONDecodeError:
+            old_meta = {}
+    stamp = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    market_updated = dict(old_meta)
+    for m in (markets or {"CN", "HK", "US"}):
+        market_updated[m] = stamp
     payload = {
-        "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "updated_at": stamp,
+        "market_updated_at": market_updated,
         "note": (
             "Play-money snapshot for the 太空币 simulator. "
             "sigma is annualized. iv = ATM implied vol from yfinance option_chain. "
@@ -345,10 +430,14 @@ def main() -> None:
         yf.set_tz_cache_location("/tmp/yf-cache")
     except Exception:
         pass
-    out = DEFAULT_OUT
-    if len(sys.argv) > 1:
-        out = Path(sys.argv[1])
-    refresh(out)
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", nargs="?", default=str(DEFAULT_OUT))
+    parser.add_argument("--markets", default="", help="comma list, e.g. US; default all")
+    args = parser.parse_args()
+    markets = {m.strip().upper() for m in args.markets.split(",") if m.strip()} or None
+    refresh(Path(args.out), markets)
 
 
 if __name__ == "__main__":
