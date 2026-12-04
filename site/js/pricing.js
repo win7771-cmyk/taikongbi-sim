@@ -1,0 +1,331 @@
+/**
+ * 太空币 play-money pricing and ledger.
+ *
+ * Premium fraction of notional = 0.4 × σ × sqrt(T/365) × 1.08
+ * Fee = 0.2% of notional, burned at open.
+ * Coin amounts are integer cents so the supply identity stays exact.
+ */
+(function (root, factory) {
+  var api = factory();
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = api;
+  }
+  root.TKB = api;
+})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  var FEE_RATE = 0.002;
+  var PREMIUM_COEFF = 0.4;
+  var MARGIN = 1.08;
+  var RESERVE_USDT = 1000000;
+  var INITIAL_SUPPLY_COINS = 100000000;
+  var INITIAL_CLIENT_COINS = 1000000;
+  var TENORS = [15, 30];
+  var MIN_NOTIONAL_CENTS = 10000;
+
+  function premiumRate(sigma, days) {
+    if (!(sigma > 0) || !(days > 0)) return NaN;
+    return PREMIUM_COEFF * sigma * Math.sqrt(days / 365) * MARGIN;
+  }
+
+  function coinsToCents(coins) {
+    var n = Number(coins);
+    if (!Number.isFinite(n)) return NaN;
+    return Math.round(n * 100);
+  }
+
+  function quoteCents(sigma, days, notionalCents) {
+    var rate = premiumRate(sigma, days);
+    if (!Number.isFinite(rate) || !(notionalCents > 0)) {
+      return { rate: NaN, premiumCents: 0, feeCents: 0, totalCents: 0 };
+    }
+    var premiumCents = Math.round(rate * notionalCents);
+    var feeCents = Math.round(FEE_RATE * notionalCents);
+    return {
+      rate: rate,
+      premiumCents: premiumCents,
+      feeCents: feeCents,
+      totalCents: premiumCents + feeCents,
+    };
+  }
+
+  function payoffCents(side, strike, settlePrice, notionalCents) {
+    if (!(strike > 0) || !(settlePrice > 0) || !(notionalCents > 0)) return 0;
+    var frac = side === "call"
+      ? Math.max(settlePrice - strike, 0) / strike
+      : Math.max(strike - settlePrice, 0) / strike;
+    return Math.round(frac * notionalCents);
+  }
+
+  function normCdf(x) {
+    var a1 = 0.254829592;
+    var a2 = -0.284496736;
+    var a3 = 1.421413741;
+    var a4 = -1.453152027;
+    var a5 = 1.061405429;
+    var p = 0.3275911;
+    var sign = x < 0 ? -1 : 1;
+    var t = 1 / (1 + p * Math.abs(x) / Math.SQRT2);
+    var y = 1 - (((((a5 * t + a4) * t) + a3) * t + a2) * t + a1) * t * Math.exp(-x * x / 2);
+    return 0.5 * (1 + sign * y);
+  }
+
+  function bsPrice(side, spot, strike, years, sigma, rate) {
+    var r = rate || 0;
+    if (!(spot > 0) || !(strike > 0)) return 0;
+    if (!(years > 0) || !(sigma > 0)) {
+      return side === "call" ? Math.max(spot - strike, 0) : Math.max(strike - spot, 0);
+    }
+    var sqrtT = Math.sqrt(years);
+    var d1 = (Math.log(spot / strike) + (r + 0.5 * sigma * sigma) * years) / (sigma * sqrtT);
+    var d2 = d1 - sigma * sqrtT;
+    var df = Math.exp(-r * years);
+    if (side === "call") return spot * normCdf(d1) - strike * df * normCdf(d2);
+    return strike * df * normCdf(-d2) - spot * normCdf(-d1);
+  }
+
+  function addDays(isoDate, n) {
+    var parts = isoDate.split("-").map(Number);
+    var dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+    dt.setUTCDate(dt.getUTCDate() + n);
+    return dt.toISOString().slice(0, 10);
+  }
+
+  function daysBetween(fromDate, toDate) {
+    var a = Date.parse(fromDate + "T00:00:00Z");
+    var b = Date.parse(toDate + "T00:00:00Z");
+    return Math.round((b - a) / 86400000);
+  }
+
+  function markCents(position, spot, sigma, today) {
+    var daysLeft = daysBetween(today, position.expiry_date);
+    var years = Math.max(daysLeft, 0) / 365;
+    var price = bsPrice(position.side, spot, position.strike, years, sigma, 0);
+    if (!(position.strike > 0)) return 0;
+    return Math.round((price / position.strike) * position.notional_cents);
+  }
+
+  function createState() {
+    var supply = coinsToCents(INITIAL_SUPPLY_COINS);
+    var client = coinsToCents(INITIAL_CLIENT_COINS);
+    return {
+      supply_cents: supply,
+      client_cents: client,
+      system_cents: supply - client,
+      escrow_cents: 0,
+      minted_cents: 0,
+      burned_cents: 0,
+      positions: [],
+      events: [],
+      next_id: 1,
+      event_seq: 1,
+    };
+  }
+
+  function identityHolds(state) {
+    return state.client_cents + state.system_cents + state.escrow_cents === state.supply_cents;
+  }
+
+  function nav(state) {
+    return RESERVE_USDT / (state.supply_cents / 100);
+  }
+
+  function pushEvent(state, event) {
+    event.seq = state.event_seq++;
+    state.events.unshift(event);
+    if (state.events.length > 200) state.events.length = 200;
+  }
+
+  function openPosition(state, spec, nowIso, tradeDate) {
+    if (spec.side !== "call" && spec.side !== "put") {
+      return { ok: false, error: "方向只支持看涨或看跌" };
+    }
+    if (spec.tenor !== 15 && spec.tenor !== 30) {
+      return { ok: false, error: "期限只支持 15 天或 30 天" };
+    }
+    if (!(spec.strike > 0)) return { ok: false, error: "现价无效" };
+    if (!(spec.notional_cents >= MIN_NOTIONAL_CENTS)) {
+      return { ok: false, error: "名义本金至少 100 枚" };
+    }
+    var q = quoteCents(spec.sigma, spec.tenor, spec.notional_cents);
+    if (!Number.isFinite(q.rate) || q.premiumCents < 0) {
+      return { ok: false, error: "无法定价" };
+    }
+    if (q.totalCents > state.client_cents) {
+      return { ok: false, error: "余额不足" };
+    }
+
+    state.client_cents -= q.totalCents;
+    state.escrow_cents += q.premiumCents;
+    state.supply_cents -= q.feeCents;
+    state.burned_cents += q.feeCents;
+
+    var label = spec.name + " " + (spec.side === "call" ? "看涨" : "看跌") + " " + spec.tenor + "天";
+    var position = {
+      id: state.next_id++,
+      symbol: spec.symbol,
+      name: spec.name,
+      currency: spec.currency || "",
+      side: spec.side,
+      tenor: spec.tenor,
+      notional_cents: spec.notional_cents,
+      strike: spec.strike,
+      sigma: spec.sigma,
+      sigma_source: spec.sigma_source,
+      premium_rate: q.rate,
+      premium_cents: q.premiumCents,
+      fee_cents: q.feeCents,
+      opened_on: tradeDate,
+      opened_at: nowIso,
+      expiry_date: addDays(tradeDate, spec.tenor),
+      status: "open",
+    };
+    state.positions.unshift(position);
+    pushEvent(state, {
+      ts: nowIso,
+      kind: "burn",
+      amount_cents: q.feeCents,
+      supply_cents: state.supply_cents,
+      note: "销毁手续费 · " + label,
+    });
+    pushEvent(state, {
+      ts: nowIso,
+      kind: "hold",
+      amount_cents: q.premiumCents,
+      supply_cents: state.supply_cents,
+      note: "权利金托管至结算 · " + label,
+    });
+    return { ok: true, position: position, quote: q };
+  }
+
+  function settlePosition(state, positionId, settlePrice, settleDate, nowIso, isTest) {
+    var position = null;
+    for (var i = 0; i < state.positions.length; i++) {
+      if (state.positions[i].id === positionId && state.positions[i].status === "open") {
+        position = state.positions[i];
+        break;
+      }
+    }
+    if (!position) return { ok: false, error: "持仓不存在" };
+    if (!(settlePrice > 0)) return { ok: false, error: "结算价无效" };
+
+    var payoff = payoffCents(position.side, position.strike, settlePrice, position.notional_cents);
+    var pnl = payoff - position.premium_cents;
+    state.escrow_cents -= position.premium_cents;
+    state.client_cents += payoff;
+
+    var minted = 0;
+    var burned = 0;
+    if (pnl > 0) {
+      minted = pnl;
+      state.supply_cents += minted;
+      state.minted_cents += minted;
+    } else if (pnl < 0) {
+      burned = -pnl;
+      state.supply_cents -= burned;
+      state.burned_cents += burned;
+    }
+
+    position.status = "settled";
+    position.settle_price = settlePrice;
+    position.settle_date = settleDate;
+    position.payoff_cents = payoff;
+    position.pnl_cents = pnl;
+    position.test_settle = !!isTest;
+    position.settled_at = nowIso;
+
+    var label = position.name + " " + (position.side === "call" ? "看涨" : "看跌") + " " + position.tenor + "天";
+    var how = isTest ? "测试结算（按当前价）" : "到期结算";
+    if (minted > 0) {
+      pushEvent(state, {
+        ts: nowIso,
+        kind: "mint",
+        amount_cents: minted,
+        supply_cents: state.supply_cents,
+        note: "增发 · " + how + " · " + label + " 净盈利",
+      });
+    } else if (burned > 0) {
+      pushEvent(state, {
+        ts: nowIso,
+        kind: "burn",
+        amount_cents: burned,
+        supply_cents: state.supply_cents,
+        note: "销毁 · " + how + " · " + label + " 净亏损",
+      });
+    } else {
+      pushEvent(state, {
+        ts: nowIso,
+        kind: "flat",
+        amount_cents: 0,
+        supply_cents: state.supply_cents,
+        note: "结算持平 · " + how + " · " + label,
+      });
+    }
+    return {
+      ok: true,
+      position: position,
+      payoff_cents: payoff,
+      pnl_cents: pnl,
+      minted_cents: minted,
+      burned_cents: burned,
+    };
+  }
+
+  function findSettlementBar(history, expiryDate) {
+    if (!history || !history.length) return null;
+    var bars = history.filter(function (bar) {
+      return bar && bar.date >= expiryDate && bar.close > 0;
+    });
+    bars.sort(function (a, b) {
+      if (a.date < b.date) return -1;
+      if (a.date > b.date) return 1;
+      return 0;
+    });
+    return bars.length ? bars[0] : null;
+  }
+
+  function autoSettle(state, underlyings, nowIso) {
+    var results = [];
+    var open = state.positions.filter(function (p) { return p.status === "open"; });
+    open.forEach(function (position) {
+      var underlying = null;
+      for (var i = 0; i < underlyings.length; i++) {
+        if (underlyings[i].symbol === position.symbol) {
+          underlying = underlyings[i];
+          break;
+        }
+      }
+      if (!underlying) return;
+      var bar = findSettlementBar(underlying.history, position.expiry_date);
+      if (!bar) return;
+      var result = settlePosition(state, position.id, bar.close, bar.date, nowIso, false);
+      if (result.ok) results.push(result);
+    });
+    return results;
+  }
+
+  return {
+    FEE_RATE: FEE_RATE,
+    PREMIUM_COEFF: PREMIUM_COEFF,
+    MARGIN: MARGIN,
+    RESERVE_USDT: RESERVE_USDT,
+    INITIAL_SUPPLY_COINS: INITIAL_SUPPLY_COINS,
+    INITIAL_CLIENT_COINS: INITIAL_CLIENT_COINS,
+    TENORS: TENORS,
+    MIN_NOTIONAL_CENTS: MIN_NOTIONAL_CENTS,
+    premiumRate: premiumRate,
+    coinsToCents: coinsToCents,
+    quoteCents: quoteCents,
+    payoffCents: payoffCents,
+    normCdf: normCdf,
+    bsPrice: bsPrice,
+    addDays: addDays,
+    daysBetween: daysBetween,
+    markCents: markCents,
+    createState: createState,
+    identityHolds: identityHolds,
+    nav: nav,
+    openPosition: openPosition,
+    settlePosition: settlePosition,
+    findSettlementBar: findSettlementBar,
+    autoSettle: autoSettle,
+  };
+});

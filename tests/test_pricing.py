@@ -1,0 +1,171 @@
+"""Pricing formula, realized vol, and repo checks. No network."""
+
+from __future__ import annotations
+
+import math
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import market_math  # noqa: E402
+
+
+class PremiumFormulaTest(unittest.TestCase):
+    def test_aapl_style_15_day_is_about_2_1_percent(self):
+        sigma = 0.24
+        rate = market_math.premium_rate(sigma, 15)
+        expected = 0.4 * sigma * math.sqrt(15 / 365) * 1.08
+        self.assertEqual(rate, expected)
+        self.assertEqual(round(rate * 100, 2), 2.10)
+        self.assertGreater(rate, 0.0205)
+        self.assertLess(rate, 0.0215)
+
+    def test_30_day_scales_with_sqrt_time(self):
+        sigma = 0.24
+        rate = market_math.premium_rate(sigma, 30)
+        expected = 0.4 * sigma * math.sqrt(30 / 365) * 1.08
+        self.assertEqual(rate, expected)
+        self.assertAlmostEqual(rate / market_math.premium_rate(sigma, 15), math.sqrt(2), places=10)
+
+    def test_fee_is_20_bps_of_notional(self):
+        self.assertEqual(market_math.FEE_RATE, 0.002)
+        self.assertEqual(market_math.fee_coins(10000), 20)
+
+    def test_margin_is_eight_percent(self):
+        self.assertEqual(market_math.MARGIN, 1.08)
+        self.assertEqual(market_math.PREMIUM_COEFF, 0.4)
+
+
+class RealizedVolTest(unittest.TestCase):
+    def test_flat_returns_are_zero_vol(self):
+        closes = [100 * math.exp(0.01 * i) for i in range(40)]
+        self.assertAlmostEqual(market_math.realized_vol(closes), 0.0, places=12)
+
+    def test_known_alternating_returns(self):
+        a = 0.01
+        rets = [a if i % 2 == 0 else -a for i in range(90)]
+        price = 100.0
+        closes = [price]
+        for r in rets:
+            price *= math.exp(r)
+            closes.append(price)
+        vol = market_math.realized_vol(closes, window=90)
+        var = (90 * a * a) / 89
+        expected = math.sqrt(var * 252)
+        self.assertAlmostEqual(vol, expected, places=12)
+
+    def test_uses_only_the_last_window(self):
+        calm = [100.0] * 50
+        jumpy = [100.0]
+        price = 100.0
+        for i in range(90):
+            price *= math.exp(0.02 if i % 2 == 0 else -0.02)
+            jumpy.append(price)
+        vol = market_math.realized_vol(calm + jumpy[1:], window=90)
+        only = market_math.realized_vol(jumpy, window=90)
+        self.assertAlmostEqual(vol, only, places=12)
+
+    def test_too_short_is_none(self):
+        self.assertIsNone(market_math.realized_vol([100.0, 101.0]))
+
+
+class ImpliedVolTest(unittest.TestCase):
+    def test_roundtrip_atm_call(self):
+        sigma = 0.24
+        years = 30 / 365
+        price = market_math.bs_price("call", 100, 100, years, sigma)
+        iv = market_math.implied_vol("call", 100, 100, years, price)
+        self.assertAlmostEqual(iv, sigma, places=3)
+
+    def test_below_intrinsic_is_rejected(self):
+        self.assertIsNone(market_math.implied_vol("call", 110, 100, 30 / 365, 1))
+
+    def test_placeholder_vendor_iv_is_rejected(self):
+        self.assertIsNone(market_math._valid_iv(0.015625))
+        self.assertIsNone(market_math._valid_iv(0.00001))
+
+    def test_atm_iv_from_last_prices(self):
+        years = 27 / 365
+        spot = 346.85
+        strike = 345.0
+        sigma = 0.28
+        call = market_math.bs_price("call", spot, strike, years, sigma)
+        put = market_math.bs_price("put", spot, strike, years, sigma)
+        picked = market_math.atm_iv_from_quotes(
+            [
+                {"side": "call", "strike": strike, "bid": 0, "ask": 0, "last": call, "volume": 10},
+                {"side": "put", "strike": strike, "bid": 0, "ask": 0, "last": put, "volume": 8},
+                {"side": "call", "strike": 200, "bid": 0, "ask": 0, "last": 150, "volume": 1},
+            ],
+            spot,
+            years,
+        )
+        self.assertEqual(picked["strike"], strike)
+        self.assertAlmostEqual(picked["iv"], sigma, places=2)
+        self.assertEqual(picked["price_kind"], "last")
+
+
+class AtmIvTest(unittest.TestCase):
+    def test_averages_call_and_put_at_the_nearest_strike(self):
+        calls = [(90, 0.5), (100, 0.20), (110, 0.4)]
+        puts = [(90, 0.55), (100, 0.22), (110, 0.41)]
+        picked = market_math.pick_atm_iv(calls, puts, spot=100)
+        self.assertEqual(picked["strike"], 100)
+        self.assertAlmostEqual(picked["iv"], 0.21)
+
+    def test_skips_degenerate_iv_and_stays_near_the_money(self):
+        calls = [(100, 0.0), (102, 0.25)]
+        puts = [(100, None), (102, 0.27)]
+        picked = market_math.pick_atm_iv(calls, puts, spot=100)
+        self.assertEqual(picked["strike"], 102)
+        self.assertAlmostEqual(picked["iv"], 0.26)
+
+    def test_rejects_empty_chain(self):
+        self.assertIsNone(market_math.pick_atm_iv([], [], spot=100))
+        self.assertIsNone(market_math.pick_atm_iv([(100, 0.2)], [], spot=0))
+
+
+class HistoryTrimTest(unittest.TestCase):
+    def test_dedupes_sorts_and_limits(self):
+        rows = [
+            {"date": "2026-01-03", "close": 10},
+            {"date": "2026-01-01", "close": 9},
+            {"date": "2026-01-03", "close": 11},
+            {"date": "2026-01-02", "close": 0},
+        ]
+        out = market_math.trim_history(rows, limit=2)
+        self.assertEqual([row["date"] for row in out], ["2026-01-01", "2026-01-03"])
+        self.assertEqual(out[-1]["close"], 11)
+
+
+class RepoContractTest(unittest.TestCase):
+    def test_banner_and_pages_url(self):
+        html = (ROOT / "site" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("模拟游戏，虚拟币，不涉及真钱", html)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("https://win7771-cmyk.github.io/taikongbi-sim/", readme)
+        self.assertIn("GitHub Actions", readme)
+        pages = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
+        self.assertIn("deploy-pages", pages)
+        refresh = (ROOT / ".github" / "workflows" / "refresh-market.yml").read_text(encoding="utf-8")
+        self.assertIn("workflow_dispatch", refresh)
+        self.assertIn("yfinance", refresh)
+        self.assertIn("refresh_market.py", refresh)
+
+    def test_site_assets_exist(self):
+        for rel in (
+            "site/index.html",
+            "site/css/app.css",
+            "site/js/pricing.js",
+            "site/js/app.js",
+            "site/data/market.json",
+            "site/favicon.svg",
+        ):
+            self.assertTrue((ROOT / rel).is_file(), rel)
+
+
+if __name__ == "__main__":
+    unittest.main()
