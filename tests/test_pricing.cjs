@@ -195,7 +195,8 @@ assert.strictEqual(T.priceCoins(1000), 1000, "茅台 1000 RMB = 1000 太空币")
 assert.strictEqual(T.priceCoins(700), 700, "腾讯 700 HKD = 700 太空币");
 assert.strictEqual(T.priceCoins(500), 500, "NVDA 500 USD = 500 太空币");
 assert.strictEqual(T.formatPriceCoins(1507.27), "1,507.27");
-assert.strictEqual(T.formatPriceCoins(9.12), "9.120");
+assert.strictEqual(T.formatPriceCoins(9.12), "9.12");
+assert.strictEqual(T.formatPriceCoins(85.33), "85.33");
 assert.ok(!/[¥$]|HK\$/.test(T.formatPriceCoins(336)), "no currency symbol");
 assert.strictEqual(T.formatPriceCoins(0), "—");
 approx(T.sharesFor(T.coinsToCents(10000), 1000), 10, 12);

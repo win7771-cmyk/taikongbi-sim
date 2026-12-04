@@ -115,7 +115,7 @@
   function formatPriceCoins(price) {
     var n = priceCoins(price);
     if (!Number.isFinite(n)) return "—";
-    var digits = n >= 100 ? 2 : 3;
+    var digits = n >= 1 ? 2 : 3;
     return n.toLocaleString("zh-CN", { minimumFractionDigits: digits, maximumFractionDigits: digits });
   }
 
