@@ -373,7 +373,8 @@
       rows.forEach(function (u, i) { html += stockRow(u, '<span class="rank">' + (i + 1) + "</span>"); });
       html += "</div>";
     }
-    html += '<p class="muted hint">按最近一次收盘对比前一日收盘。点一下直接下单。</p></section>';
+    var anyLive = list.some(function (u) { return u.price_kind === "live"; });
+    html += '<p class="muted hint">' + (anyLive ? "盘中按最新价对比昨日收盘" : "按最近一次收盘对比前一日收盘") + "。点一下直接下单。</p></section>";
     return html;
   }
 

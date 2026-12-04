@@ -1,9 +1,9 @@
 {
-  "updated_at": "2026-12-04T10:27:45Z",
+  "updated_at": "2026-12-04T15:15:48Z",
   "market_updated_at": {
     "CN": "2026-12-04T06:56:56Z",
     "HK": "2026-12-04T06:56:56Z",
-    "US": "2026-12-04T10:27:45Z"
+    "US": "2026-12-04T15:15:48Z"
   },
   "note": "Play-money snapshot for the 太空币 simulator. sigma is annualized. iv = ATM implied vol from yfinance option_chain. rv = 90-trading-day realized vol (sample stdev of log returns × sqrt(252)).",
   "failures": [],
@@ -19904,30 +19904,26 @@
       "en": "Apple",
       "market": "US",
       "group": "",
-      "price": 346.85,
-      "prev_close": 350.95,
+      "price": 347.53,
+      "prev_close": 346.85,
       "as_of": "2026-12-03",
-      "price_kind": "close",
-      "price_time": null,
-      "sigma": 0.233663,
+      "price_kind": "live",
+      "price_time": "2026-12-04T15:15:00Z",
+      "sigma": 0.229429,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2026-12-31 行权价 345 平值隐含波动率（用最新价、利率按 0 反推）",
-      "iv": 0.233663,
+      "sigma_note": "期权链 2026-12-31 行权价 350 平值隐含波动率（用买卖中间价、利率按 0 反推）",
+      "iv": 0.229429,
       "iv_expiry": "2026-12-31",
-      "iv_strike": 345.0,
+      "iv_strike": 350.0,
       "rv90": 0.247105,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
         {
-          "date": "2026-04-17",
-          "close": 269.5438
-        },
-        {
           "date": "2026-04-20",
-          "close": 272.3566
+          "close": 272.3567
         },
         {
           "date": "2026-04-21",
@@ -19955,7 +19951,7 @@
         },
         {
           "date": "2026-04-29",
-          "close": 269.484
+          "close": 269.4839
         },
         {
           "date": "2026-04-30",
@@ -20569,34 +20565,30 @@
       "en": "NVIDIA",
       "market": "US",
       "group": "",
-      "price": 150.57,
-      "prev_close": 151.72,
+      "price": 137.56,
+      "prev_close": 150.57,
       "as_of": "2026-12-03",
-      "price_kind": "close",
-      "price_time": null,
-      "sigma": 0.553809,
+      "price_kind": "live",
+      "price_time": "2026-12-04T15:15:00Z",
+      "sigma": 0.593969,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2026-12-31 行权价 150 平值隐含波动率（用最新价、利率按 0 反推）",
-      "iv": 0.553809,
+      "sigma_note": "期权链 2026-12-31 行权价 140 平值隐含波动率（用买卖中间价、利率按 0 反推）",
+      "iv": 0.593969,
       "iv_expiry": "2026-12-31",
-      "iv_strike": 150.0,
+      "iv_strike": 140.0,
       "rv90": 0.678387,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
         {
-          "date": "2026-04-17",
-          "close": 200.899
-        },
-        {
           "date": "2026-04-20",
           "close": 201.2775
         },
         {
           "date": "2026-04-21",
-          "close": 199.1059
+          "close": 199.106
         },
         {
           "date": "2026-04-22",
@@ -20608,7 +20600,7 @@
         },
         {
           "date": "2026-04-24",
-          "close": 207.4635
+          "close": 207.4634
         },
         {
           "date": "2026-04-27",
@@ -20620,7 +20612,7 @@
         },
         {
           "date": "2026-04-29",
-          "close": 208.4396
+          "close": 208.4397
         },
         {
           "date": "2026-04-30",
@@ -21234,27 +21226,23 @@
       "en": "Tesla",
       "market": "US",
       "group": "",
-      "price": 424.76,
-      "prev_close": 424.59,
+      "price": 409.64,
+      "prev_close": 424.76,
       "as_of": "2026-12-03",
-      "price_kind": "close",
-      "price_time": null,
-      "sigma": 0.452547,
+      "price_kind": "live",
+      "price_time": "2026-12-04T15:15:00Z",
+      "sigma": 0.467513,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2026-12-31 行权价 425 平值隐含波动率（用最新价、利率按 0 反推）",
-      "iv": 0.452547,
+      "sigma_note": "期权链 2026-12-31 行权价 410 平值隐含波动率（用买卖中间价、利率按 0 反推）",
+      "iv": 0.467513,
       "iv_expiry": "2026-12-31",
-      "iv_strike": 425.0,
+      "iv_strike": 410.0,
       "rv90": 0.492956,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-04-17",
-          "close": 400.62
-        },
         {
           "date": "2026-04-20",
           "close": 392.5
@@ -21899,34 +21887,30 @@
       "en": "Microsoft",
       "market": "US",
       "group": "",
-      "price": 467.11,
-      "prev_close": 476.54,
+      "price": 455.41,
+      "prev_close": 467.11,
       "as_of": "2026-12-03",
-      "price_kind": "close",
-      "price_time": null,
-      "sigma": 0.323988,
+      "price_kind": "live",
+      "price_time": "2026-12-04T15:15:00Z",
+      "sigma": 0.338726,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2026-12-31 行权价 465 平值隐含波动率（用最新价、利率按 0 反推）",
-      "iv": 0.323988,
+      "sigma_note": "期权链 2026-12-31 行权价 455 平值隐含波动率（用买卖中间价、利率按 0 反推）",
+      "iv": 0.338726,
       "iv_expiry": "2026-12-31",
-      "iv_strike": 465.0,
+      "iv_strike": 455.0,
       "rv90": 0.366567,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
         {
-          "date": "2026-04-17",
-          "close": 420.2717
-        },
-        {
           "date": "2026-04-20",
           "close": 415.5798
         },
         {
           "date": "2026-04-21",
-          "close": 421.6335
+          "close": 421.6336
         },
         {
           "date": "2026-04-22",
@@ -21958,7 +21942,7 @@
         },
         {
           "date": "2026-05-01",
-          "close": 411.9714
+          "close": 411.9715
         },
         {
           "date": "2026-05-04",
@@ -22002,7 +21986,7 @@
         },
         {
           "date": "2026-05-18",
-          "close": 421.0173
+          "close": 421.0172
         },
         {
           "date": "2026-05-19",
@@ -22564,27 +22548,23 @@
       "en": "Amazon",
       "market": "US",
       "group": "",
-      "price": 258.78,
-      "prev_close": 262.47,
+      "price": 254.31,
+      "prev_close": 258.78,
       "as_of": "2026-12-03",
-      "price_kind": "close",
-      "price_time": null,
-      "sigma": 0.344337,
+      "price_kind": "live",
+      "price_time": "2026-12-04T15:15:00Z",
+      "sigma": 0.353766,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2026-12-31 行权价 260 平值隐含波动率（用最新价、利率按 0 反推）",
-      "iv": 0.344337,
+      "sigma_note": "期权链 2026-12-31 行权价 255 平值隐含波动率（用买卖中间价、利率按 0 反推）",
+      "iv": 0.353766,
       "iv_expiry": "2026-12-31",
-      "iv_strike": 260.0,
+      "iv_strike": 255.0,
       "rv90": 0.414207,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-04-17",
-          "close": 250.56
-        },
         {
           "date": "2026-04-20",
           "close": 248.28
@@ -23229,16 +23209,16 @@
       "en": "Meta Platforms Facebook",
       "market": "US",
       "group": "",
-      "price": 627.51,
-      "prev_close": 646.3,
+      "price": 631.16,
+      "prev_close": 627.51,
       "as_of": "2026-12-03",
-      "price_kind": "close",
-      "price_time": null,
-      "sigma": 0.392162,
+      "price_kind": "live",
+      "price_time": "2026-12-04T15:15:00Z",
+      "sigma": 0.406843,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2026-12-31 行权价 630 平值隐含波动率（用最新价、利率按 0 反推）",
-      "iv": 0.392162,
+      "sigma_note": "期权链 2026-12-31 行权价 630 平值隐含波动率（用买卖中间价、利率按 0 反推）",
+      "iv": 0.406843,
       "iv_expiry": "2026-12-31",
       "iv_strike": 630.0,
       "rv90": 0.465157,
@@ -23246,10 +23226,6 @@
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-04-17",
-          "close": 687.3699
-        },
         {
           "date": "2026-04-20",
           "close": 669.7602
@@ -23894,27 +23870,23 @@
       "en": "Alphabet Google",
       "market": "US",
       "group": "",
-      "price": 291.71,
-      "prev_close": 291.63,
+      "price": 287.1,
+      "prev_close": 291.71,
       "as_of": "2026-12-03",
-      "price_kind": "close",
-      "price_time": null,
-      "sigma": 0.346107,
+      "price_kind": "live",
+      "price_time": "2026-12-04T15:15:00Z",
+      "sigma": 0.371301,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2026-12-31 行权价 290 平值隐含波动率（用最新价、利率按 0 反推）",
-      "iv": 0.346107,
+      "sigma_note": "期权链 2026-12-31 行权价 285 平值隐含波动率（用买卖中间价、利率按 0 反推）",
+      "iv": 0.371301,
       "iv_expiry": "2026-12-31",
-      "iv_strike": 290.0,
+      "iv_strike": 285.0,
       "rv90": 0.398249,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-04-17",
-          "close": 341.2567
-        },
         {
           "date": "2026-04-20",
           "close": 337.002
@@ -24559,27 +24531,23 @@
       "en": "AMD Advanced Micro Devices",
       "market": "US",
       "group": "",
-      "price": 490.43,
-      "prev_close": 457.75,
+      "price": 445.26,
+      "prev_close": 490.43,
       "as_of": "2026-12-03",
-      "price_kind": "close",
-      "price_time": null,
-      "sigma": 0.674181,
+      "price_kind": "live",
+      "price_time": "2026-12-04T15:15:00Z",
+      "sigma": 0.709749,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2026-12-31 行权价 490 平值隐含波动率（用最新价、利率按 0 反推）",
-      "iv": 0.674181,
+      "sigma_note": "期权链 2026-12-31 行权价 445 平值隐含波动率（用买卖中间价、利率按 0 反推）",
+      "iv": 0.709749,
       "iv_expiry": "2026-12-31",
-      "iv_strike": 490.0,
+      "iv_strike": 445.0,
       "rv90": 0.849595,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-04-17",
-          "close": 278.39
-        },
         {
           "date": "2026-04-20",
           "close": 274.95
@@ -25224,27 +25192,23 @@
       "en": "Alibaba",
       "market": "US",
       "group": "ADR",
-      "price": 87.26,
-      "prev_close": 88.24,
+      "price": 85.76,
+      "prev_close": 87.26,
       "as_of": "2026-12-03",
-      "price_kind": "close",
-      "price_time": null,
-      "sigma": 0.430613,
+      "price_kind": "live",
+      "price_time": "2026-12-04T15:15:00Z",
+      "sigma": 0.430777,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2026-12-31 行权价 87 平值隐含波动率（用最新价、利率按 0 反推）",
-      "iv": 0.430613,
+      "sigma_note": "期权链 2026-12-31 行权价 85 平值隐含波动率（用买卖中间价、利率按 0 反推）",
+      "iv": 0.430777,
       "iv_expiry": "2026-12-31",
-      "iv_strike": 87.0,
+      "iv_strike": 85.0,
       "rv90": 0.408605,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-04-17",
-          "close": 139.7267
-        },
         {
           "date": "2026-04-20",
           "close": 138.8944
@@ -25889,27 +25853,23 @@
       "en": "PDD Holdings Pinduoduo Temu",
       "market": "US",
       "group": "ADR",
-      "price": 85.33,
-      "prev_close": 86.88,
+      "price": 84.29,
+      "prev_close": 85.33,
       "as_of": "2026-12-03",
-      "price_kind": "close",
-      "price_time": null,
-      "sigma": 0.327694,
+      "price_kind": "live",
+      "price_time": "2026-12-04T15:15:00Z",
+      "sigma": 0.331468,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2026-12-31 行权价 85 平值隐含波动率（用最新价、利率按 0 反推）",
-      "iv": 0.327694,
+      "sigma_note": "期权链 2026-12-31 行权价 84 平值隐含波动率（用买卖中间价、利率按 0 反推）",
+      "iv": 0.331468,
       "iv_expiry": "2026-12-31",
-      "iv_strike": 85.0,
+      "iv_strike": 84.0,
       "rv90": 0.331269,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-04-17",
-          "close": 104.79
-        },
         {
           "date": "2026-04-20",
           "close": 104.2
@@ -26554,16 +26514,16 @@
       "en": "JD.com",
       "market": "US",
       "group": "ADR",
-      "price": 25.3,
-      "prev_close": 25.57,
+      "price": 25.315,
+      "prev_close": 25.3,
       "as_of": "2026-12-03",
-      "price_kind": "close",
-      "price_time": null,
-      "sigma": 0.328817,
+      "price_kind": "live",
+      "price_time": "2026-12-04T15:15:00Z",
+      "sigma": 0.320089,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2026-12-31 行权价 25 平值隐含波动率（用最新价、利率按 0 反推）",
-      "iv": 0.328817,
+      "sigma_note": "期权链 2026-12-31 行权价 25 平值隐含波动率（用买卖中间价、利率按 0 反推）",
+      "iv": 0.320089,
       "iv_expiry": "2026-12-31",
       "iv_strike": 25.0,
       "rv90": 0.31558,
@@ -26571,10 +26531,6 @@
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-04-17",
-          "close": 31.6
-        },
         {
           "date": "2026-04-20",
           "close": 31.37
@@ -27219,27 +27175,23 @@
       "en": "Baidu",
       "market": "US",
       "group": "ADR",
-      "price": 65.54,
-      "prev_close": 66.06,
+      "price": 63.14,
+      "prev_close": 65.54,
       "as_of": "2026-12-03",
-      "price_kind": "close",
-      "price_time": null,
-      "sigma": 0.487972,
+      "price_kind": "live",
+      "price_time": "2026-12-04T15:15:00Z",
+      "sigma": 0.516188,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2026-12-31 行权价 65 平值隐含波动率（用最新价、利率按 0 反推）",
-      "iv": 0.487972,
+      "sigma_note": "期权链 2026-12-31 行权价 63 平值隐含波动率（用买卖中间价、利率按 0 反推）",
+      "iv": 0.516188,
       "iv_expiry": "2026-12-31",
-      "iv_strike": 65.0,
+      "iv_strike": 63.0,
       "rv90": 0.410233,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-04-17",
-          "close": 126.13
-        },
         {
           "date": "2026-04-20",
           "close": 127.75
@@ -27884,16 +27836,16 @@
       "en": "NIO",
       "market": "US",
       "group": "ADR",
-      "price": 2.5,
-      "prev_close": 2.52,
+      "price": 2.4699,
+      "prev_close": 2.5,
       "as_of": "2026-12-03",
-      "price_kind": "close",
-      "price_time": null,
-      "sigma": 0.664481,
+      "price_kind": "live",
+      "price_time": "2026-12-04T15:15:00Z",
+      "sigma": 0.611053,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2026-12-31 行权价 2.5 平值隐含波动率（用最新价、利率按 0 反推）",
-      "iv": 0.664481,
+      "sigma_note": "期权链 2026-12-31 行权价 2.5 平值隐含波动率（用买卖中间价、利率按 0 反推）",
+      "iv": 0.611053,
       "iv_expiry": "2026-12-31",
       "iv_strike": 2.5,
       "rv90": 0.459857,
@@ -27901,10 +27853,6 @@
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-04-17",
-          "close": 6.83
-        },
         {
           "date": "2026-04-20",
           "close": 6.66
@@ -28549,16 +28497,16 @@
       "en": "Li Auto",
       "market": "US",
       "group": "ADR",
-      "price": 11.73,
-      "prev_close": 11.77,
+      "price": 11.68,
+      "prev_close": 11.73,
       "as_of": "2026-12-03",
-      "price_kind": "close",
-      "price_time": null,
-      "sigma": 0.72342,
+      "price_kind": "live",
+      "price_time": "2026-12-04T15:15:00Z",
+      "sigma": 0.459916,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2026-12-31 行权价 11.5 平值隐含波动率（用最新价、利率按 0 反推）",
-      "iv": 0.72342,
+      "sigma_note": "期权链 2026-12-31 行权价 11.5 平值隐含波动率（用买卖中间价、利率按 0 反推）",
+      "iv": 0.459916,
       "iv_expiry": "2026-12-31",
       "iv_strike": 11.5,
       "rv90": 0.436392,
@@ -28566,10 +28514,6 @@
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-04-17",
-          "close": 18.39
-        },
         {
           "date": "2026-04-20",
           "close": 18.71
@@ -29214,27 +29158,23 @@
       "en": "XPeng",
       "market": "US",
       "group": "ADR",
-      "price": 8.24,
-      "prev_close": 8.33,
+      "price": 8.255,
+      "prev_close": 8.24,
       "as_of": "2026-12-03",
-      "price_kind": "close",
-      "price_time": null,
-      "sigma": 0.452266,
+      "price_kind": "live",
+      "price_time": "2026-12-04T15:15:00Z",
+      "sigma": 0.565202,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2026-12-31 行权价 8 平值隐含波动率（用最新价、利率按 0 反推）",
-      "iv": 0.452266,
+      "sigma_note": "期权链 2026-12-31 行权价 8.5 平值隐含波动率（用买卖中间价、利率按 0 反推）",
+      "iv": 0.565202,
       "iv_expiry": "2026-12-31",
-      "iv_strike": 8.0,
+      "iv_strike": 8.5,
       "rv90": 0.522289,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-04-17",
-          "close": 18.1
-        },
         {
           "date": "2026-04-20",
           "close": 17.8
