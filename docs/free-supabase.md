@@ -92,11 +92,22 @@ window.TKB_CONFIG = {
 
 ## 免费项目暂停，以及到期结算
 
-免费项目大约连续一周没有活动会暂停。暂停后 `pg_cron` 不会跑，到期单不会自动结算。缓解办法：
+免费项目大约连续一周没有活动会暂停。暂停后 `pg_cron` 不会跑，到期单不会自动结算。缓解办法都在项目里面，不依赖 GitHub Secrets：
 
-- 仓库里有 `.github/workflows/keep-alive.yml`，用 GitHub Actions 定期调用 `settle_expired`（兼做保活）。需要仓库 Secrets：`SUPABASE_URL`、`SERVICE_ROLE_KEY`。
-- 部署后，`pg_cron` 会在 08:15、16:15 UTC 尝试调用结算函数，前提是 `app.settings` 里有 `settle_url` 和 `service_role_key`，并且项目没有被暂停。
-- 测试阶段也可以偶尔打开一次 Dashboard。
+- `pg_cron` 任务 `taikongbi-keepalive`：每 4 小时（`0 */4 * * *` UTC）用 `pg_net` 调用本项目的 `keep_alive` Edge Function，算作 API 活动。
+- `pg_cron` 任务 `taikongbi-settle`：每天 08:15、16:15 UTC 调用结算函数。
+- 前提是 `app.settings` 里已有对应 URL 和 `service_role_key`，并且项目没有被暂停。测试阶段也可以偶尔打开一次 Dashboard。
+
+仓库里的 GitHub Actions（`keep-alive.yml`、`trader-bots.yml`）已改成说明性空跑，避免误以为还要配 Secrets。
+
+## 30 个比赛机器人
+
+机器人由 SQL 函数 `app.ensure_bots()` 在服务端开户（不发邮件，每户仍增发 100 万枚），并在交易时段经同一条 `app.place_order` 路径下单。排行榜会显示「🤖 机器人」。
+
+- `pg_cron` 任务 `taikongbi-bots`：每 30 分钟（`*/30 * * * *` UTC）调用 `run_bots` Edge Function。休市或开关关闭时，函数会直接跳过。
+- 按计划从下一个开盘起真正下单：2026-12-07 周一 A股 09:30（北京时间），对应 UTC 01:30。
+- 尽量遵循 `holidays.json` 里的休市日，以及各市场交易时段（含美股自 2026-12-07 起的 23/5）。
+- 关掉机器人（立即生效，不必改 cron）：在 SQL 编辑器执行 `SELECT app.set_bots_enabled(false);`，或把 `app.settings` 里 `bots_enabled` 改成 `false`。再打开则执行 `SELECT app.set_bots_enabled(true);`。
 
 不要开 Custom Domain，不要升到 Pro。
 

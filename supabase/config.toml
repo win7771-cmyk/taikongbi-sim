@@ -14,3 +14,9 @@ verify_jwt = true
 
 [functions.settle_expired]
 verify_jwt = false
+
+[functions.keep_alive]
+verify_jwt = false
+
+[functions.run_bots]
+verify_jwt = false

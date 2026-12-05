@@ -48,10 +48,12 @@ else
 fi
 
 echo "Deploying Edge Functions..."
-npx --yes supabase functions deploy place_order --project-ref "$PROJECT_REF" --workdir "$ROOT"
-npx --yes supabase functions deploy me --project-ref "$PROJECT_REF" --workdir "$ROOT"
-npx --yes supabase functions deploy admin_overview --project-ref "$PROJECT_REF" --workdir "$ROOT"
-npx --yes supabase functions deploy settle_expired --project-ref "$PROJECT_REF" --workdir "$ROOT"
+npx --yes supabase functions deploy place_order --project-ref "$PROJECT_REF" --workdir "$ROOT" --use-api
+npx --yes supabase functions deploy me --project-ref "$PROJECT_REF" --workdir "$ROOT" --use-api
+npx --yes supabase functions deploy admin_overview --project-ref "$PROJECT_REF" --workdir "$ROOT" --use-api
+npx --yes supabase functions deploy settle_expired --project-ref "$PROJECT_REF" --workdir "$ROOT" --use-api
+npx --yes supabase functions deploy keep_alive --project-ref "$PROJECT_REF" --workdir "$ROOT" --use-api
+npx --yes supabase functions deploy run_bots --project-ref "$PROJECT_REF" --workdir "$ROOT" --use-api
 
 echo "Setting function secrets (values are not echoed)..."
 SECRET_ARGS=(

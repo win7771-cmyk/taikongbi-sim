@@ -1,51 +1,23 @@
 name: Trader bots
 
-# 30 scripted paper traders. Default is a dry run of the plan only.
-# Live placement is opt-in and requires repo secrets plus the workflow input.
-# Do not turn this on until the free cloud project is deployed and reviewed.
+# The 30 paper traders now run inside the Supabase project
+# (pg_cron job taikongbi-bots every 30 minutes UTC, Edge Function run_bots).
+# This workflow is a no-op so it does not depend on GitHub Secrets.
+# Turn the bots off in SQL: SELECT app.set_bots_enabled(false);
 
 on:
   workflow_dispatch:
-    inputs:
-      live:
-        description: "Place real paper orders (requires CONFIRM and secrets)"
-        type: boolean
-        default: false
-      create:
-        description: "Create the 30 bot accounts if missing"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 jobs:
-  bots:
+  noop:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Plan or run
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SERVICE_ROLE_KEY: ${{ secrets.SERVICE_ROLE_KEY }}
-          CONFIRM_BOT_LIVE: ${{ github.event.inputs.live == 'true' && 'yes' || 'no' }}
+      - name: Explain
         run: |
-          if [ "${{ github.event.inputs.live }}" = "true" ]; then
-            if [ -z "$DATABASE_URL" ] || [ -z "$SUPABASE_URL" ] || [ -z "$SERVICE_ROLE_KEY" ]; then
-              echo "Live mode needs DATABASE_URL, SUPABASE_URL and SERVICE_ROLE_KEY in repo secrets."
-              exit 1
-            fi
-            node scripts/bots/run_traders.cjs --create --live --json
-          elif [ "${{ github.event.inputs.create }}" = "true" ]; then
-            if [ -z "$DATABASE_URL" ]; then
-              echo "Creating accounts needs DATABASE_URL in repo secrets."
-              exit 1
-            fi
-            node scripts/bots/run_traders.cjs --create
-          else
-            node scripts/bots/run_traders.cjs --json
-          fi
+          echo "Trader bots are scheduled in Supabase (taikongbi-bots, */30 * * * * UTC)."
+          echo "They go live from the next A-share open: 2026-12-07 09:30 Beijing time."
+          echo "Disable with: SELECT app.set_bots_enabled(false);"
+          echo "This GitHub workflow no longer places orders."
