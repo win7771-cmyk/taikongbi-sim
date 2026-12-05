@@ -12,6 +12,18 @@
   var sheetHandler = null;
   var busy = false;
   var toastTimer = null;
+  var session = null;
+  var adminData = null;
+  var boardData = null;
+  var authStep = null;
+
+  function apiOn() {
+    return !!(window.TKB_API && TKB_API.enabled());
+  }
+
+  function isLive() {
+    return !!(session && session.token && session.me);
+  }
 
   function esc(value) {
     return String(value == null ? "" : value).replace(/[&<>"']/g, function (ch) {
@@ -140,11 +152,86 @@
   }
 
   function save() {
+    if (isLive()) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (err) {
       toast("这台浏览器没能写下 localStorage，刷新后记录会丢");
     }
+  }
+
+  function applySession(token, bundle) {
+    session = { token: token, me: bundle };
+    adminData = null;
+    var account = bundle.account || {};
+    var me = bundle.me || {};
+    state = {
+      client_cents: Number(me.client_cents || account.balance_cents || 0),
+      escrow_cents: Number(me.escrow_cents || account.escrow_cents || 0),
+      minted_cents: Number(me.minted_cents || 0),
+      burned_cents: Number(me.burned_cents || 0),
+      supply_cents: bundle.totals ? Number(bundle.totals.circulating_cents || 0) : 0,
+      system_cents: 0,
+      positions: bundle.positions || [],
+      events: bundle.events || [],
+      next_id: 1,
+      event_seq: 1,
+    };
+  }
+
+  function clearSession() {
+    session = null;
+    adminData = null;
+    if (window.TKB_API) TKB_API.clearToken();
+    state = loadState();
+  }
+
+  function refreshLive() {
+    if (!apiOn() || !TKB_API.getToken()) return Promise.resolve(false);
+    return TKB_API.me().then(function (res) {
+      if (res.status === 200 && res.json && res.json.profile) {
+        applySession(TKB_API.getToken(), res.json);
+        return true;
+      }
+      if (res.status === 401) {
+        clearSession();
+      }
+      return false;
+    }).catch(function () { return false; });
+
+  function loadBoard() {
+    if (!apiOn() || !window.TKB_API || !TKB_API.leaderboard) return Promise.resolve();
+    return TKB_API.leaderboard().then(function (res) {
+      if (res.status === 200 && res.json) {
+        var list = res.json.leaderboard;
+        boardData = Array.isArray(list) ? list : [];
+      }
+    }).catch(function () { /* keep last board */ });
+  }
+
+  function renderBoard() {
+    if (!apiOn()) return "";
+    var html = '<h2 class="section">比赛排行榜</h2><section class="card">';
+    html += '<p class="muted">按账户权益（可用余额 + 托管权利金）排序。机器人选手会标明「机器人」。真实邮箱只显示掩码。</p>';
+    if (!boardData || !boardData.length) {
+      html += '<p class="empty">还没有上榜的账户。登录后会进入统一账本的比赛。</p></section>';
+      return html;
+    }
+    html += '<table class="admin-table"><thead><tr><th>#</th><th>账户</th><th class="num">权益</th><th class="num">盈亏</th><th class="num">持仓</th></tr></thead><tbody>';
+    boardData.forEach(function (r) {
+      var name = esc(r.display_name || "匿名");
+      if (r.is_bot) name += ' <span class="mode-badge">机器人</span>';
+      var pnl = Number(r.pnl_cents || 0);
+      var cls = pnl > 0 ? "up" : (pnl < 0 ? "down" : "");
+      var sign = pnl > 0 ? "+" : "";
+      html += "<tr><td>" + esc(r.place || r.rank) + "</td><td>" + name + "</td><td class=\"num\">"
+        + formatCoins(r.equity_cents) + "</td><td class=\"num " + cls + "\">"
+        + sign + formatCoins(pnl) + "</td><td class=\"num\">" + esc(r.open_positions) + "</td></tr>";
+    });
+    html += "</tbody></table></section>";
+    return html;
+  }
+
   }
 
   function underlyingBySymbol(symbol) {
@@ -201,7 +288,7 @@
         tenor: parts[3] === "30" ? 30 : parts[3] === "15" ? 15 : null,
       };
     }
-    if (["positions", "wallet", "dash", "guide"].indexOf(parts[0]) !== -1) return { view: parts[0] };
+    if (["positions", "wallet", "dash", "guide", "admin"].indexOf(parts[0]) !== -1) return { view: parts[0] };
     return { view: "home" };
   }
 
@@ -620,6 +707,43 @@
     return Math.abs(a - b) / Math.max(a, b) > 1e-6 && Math.abs(a - b) >= 5e-5;
   }
 
+  async function livePlace(p) {
+    busy = true;
+    var btn = document.getElementById("submit-order");
+    if (btn) { btn.disabled = true; btn.textContent = "正在下单…"; }
+    try {
+      var res = await TKB_API.place({
+        symbol: p.underlying.symbol,
+        side: draft.side,
+        tenor: Number(draft.tenor),
+        notional_cents: p.notionalCents,
+        expected_price: p.underlying.price,
+      });
+      if (res.status === 409 && res.json.code === "PRICE_CHANGED") {
+        var fresh = underlyingBySymbol(draft.symbol);
+        if (fresh && res.json.price > 0) {
+          fresh.price = res.json.price;
+          if (res.json.preview && res.json.preview.quote) fillBill();
+        }
+        patchVisibleQuotes();
+        toast("价格已更新为 " + T.formatPriceCoins(res.json.price) + "，请看一眼费用再支付");
+        return;
+      }
+      if (res.status !== 200 || !res.json.ok) {
+        toast((res.json && res.json.error) || "下单失败");
+        return;
+      }
+      await refreshLive();
+      toast("已买入 " + p.underlying.name + " " + draft.tenor + "天" + sideLabel(draft.side) + "，行权价 " + T.formatPriceCoins(res.json.position.strike) + "，支付 " + formatCoins(res.json.quote.totalCents) + " 太空币");
+      go("positions");
+    } catch (err) {
+      toast(err.message || "下单失败");
+    } finally {
+      busy = false;
+      fillBill();
+    }
+  }
+
   async function placeOrder() {
     if (busy) return;
     var cur = underlyingBySymbol(draft.symbol);
@@ -645,6 +769,9 @@
       toast(p.error || "现在不能下单");
       fillBill();
       return;
+    }
+    if (isLive()) {
+      return livePlace(p);
     }
     busy = true;
     var result = T.openPosition(state, {
@@ -683,8 +810,12 @@
       + "<h3>行情</h3><p>页面打开时，浏览器直接向腾讯行情约每 4 秒取一次最新价（只更新价格和涨跌幅；波动率仍用快照）。港股免费行情大约晚 15 分钟。取不到时退回快照。"
       + " 快照更新 " + esc(market ? formatUpdated(market.updated_at) : "—") + (marketFromCache ? " · 本机缓存" : "")
       + '。</p><button type="button" class="ghost" data-action="reload-market">刷新快照</button>'
-      + "<h3>测试</h3><p>持仓里的「模拟快进」可以不等到期，假设股价涨跌 0 / ±5% / ±10% 立刻结算，看增发和销毁怎么走。</p>"
-      + '<p class="muted">模拟游戏，虚拟币，不涉及真钱。存档只在这台手机浏览器的 localStorage 里。</p>'
+      + (isLive()
+        ? "<h3>账户</h3><p>登录后，余额和持仓记在统一账本。到期由系统自动结算。本机试用不会写进总账。</p>"
+        : "<h3>测试</h3><p>试用模式下，持仓里的「模拟快进」可以不等到期，假设股价涨跌 0 / ±5% / ±10% 立刻结算，看增发和销毁怎么走。登录后的真实仓位不会出现这个按钮。</p>")
+      + '<p class="muted">模拟游戏，虚拟币，不涉及真钱。'
+      + (isLive() ? "你现在用的是登录账户。" : "试用存档只在这台手机浏览器的 localStorage 里。")
+      + "</p>"
       + "</section>";
   }
 
@@ -716,9 +847,13 @@
     } else {
       html += '<p class="muted hint">估值用 Black-Scholes、利率按 0，不含 8% 保证金，只供参考。现价还在行权价附近时，估值会低于权利金，差额主要是这 8%。真正结算只看到期收盘价。</p>';
     }
-    html += '<button type="button" class="test-btn" data-action="test-settle" data-value="' + p.id + '"'
-      + (spot ? "" : " disabled") + ">模拟快进 / 立即结算（可假设涨跌）</button>";
-    html += '<p class="muted hint">测试按钮：不等 15 天或 30 天，现在就结算；可以假设股价涨跌几个百分点，看增发 / 销毁怎么走。</p>';
+    if (!isLive()) {
+      html += '<button type="button" class="test-btn" data-action="test-settle" data-value="' + esc(p.id) + '"'
+        + (spot ? "" : " disabled") + ">模拟快进 / 立即结算（可假设涨跌）</button>";
+      html += '<p class="muted hint">测试按钮：不等 15 天或 30 天，现在就结算；可以假设股价涨跌几个百分点，看增发 / 销毁怎么走。</p>';
+    } else if (daysLeft < 0) {
+      html += '<p class="muted hint">到期后由系统自动结算，记入统一账本。</p>';
+    }
     html += "</article>";
     return html;
   }
@@ -770,15 +905,28 @@
   }
 
   function renderWallet() {
+    if (isLive()) {
+      var email = session.me.profile && session.me.profile.email;
+      return '<section class="panel">'
+        + '<div class="k">可用余额</div>'
+        + '<div class="nav-hero">' + coins(state.client_cents) + "</div>"
+        + "<p>这是你登录后的账户，记在统一账本里。开户时发给你 1,000,000 枚虚拟太空币。</p>"
+        + (email ? '<p class="muted">已登录 ' + esc(email) + "。换手机只要再用这个邮箱登录，账户还在。</p>" : "")
+        + '<p class="muted">托管中的权利金 ' + coins(state.escrow_cents) + "，到期结算后会按结果退回或增发。</p>"
+        + "</section>"
+        + '<section class="card" style="margin-top:12px">'
+        + '<button type="button" class="ghost" data-action="logout">退出登录</button>'
+        + "</section>";
+    }
     return '<section class="panel">'
       + '<div class="k">可用余额</div>'
       + '<div class="nav-hero">' + coins(state.client_cents) + "</div>"
-      + "<p>起始给你 1,000,000 枚虚拟太空币。初始一共发行 100,000,000 枚，由 1,000,000 USDT 储备支撑，起始净值 0.01 USDT。</p>"
-      + '<p class="muted">余额、持仓、增发和销毁都写在这台手机浏览器的 localStorage 里。只有你这一份存档，不上传、不登录。清掉浏览器数据或换一台手机，记录就没了。</p>'
+      + "<p>这是本机试用，不计入统一账本。起始给你 1,000,000 枚虚拟太空币。</p>"
+      + '<p class="muted">余额、持仓、增发和销毁都写在这台手机浏览器的 localStorage 里。清掉浏览器数据或换一台手机，记录就没了。</p>'
       + "</section>"
       + '<section class="card" style="margin-top:12px">'
-      + "<p>重置会把钱包、持仓、流通量和流水全部回到起点。</p>"
-      + '<button type="button" class="danger" data-action="reset-ask">重置模拟</button>'
+      + "<p>重置会把这台手机上的试用钱包、持仓和流水全部回到起点。不会影响已登录的统一账本。</p>"
+      + '<button type="button" class="danger" data-action="reset-ask">重置试用</button>'
       + "</section>";
   }
 
@@ -805,12 +953,87 @@
       + "</div>";
   }
 
+  function renderAdmin() {
+    if (!isLive() || !session.me.profile || !session.me.profile.is_admin) {
+      return '<section class="panel"><p>没有管理权限。</p></section>';
+    }
+    if (!adminData) {
+      TKB_API.admin().then(function (res) {
+        if (res.status === 200) { adminData = res.json; render(); }
+        else toast((res.json && res.json.error) || "管理页加载失败");
+      }).catch(function (err) { toast(err.message || "管理页加载失败"); });
+      return '<section class="panel"><p>正在加载管理数据…</p></section>';
+    }
+    var d = adminData;
+    var html = '<div class="pagebar"><h1>管理</h1></div><section class="panel">'
+      + '<div class="k">统一账本</div>'
+      + '<div class="stat-grid">'
+      + stat("累计发行", coins(d.totals.issued_cents))
+      + stat("累计增发", coins(d.totals.minted_cents))
+      + stat("累计销毁", coins(d.totals.burned_cents))
+      + stat("当前流通", coins(d.totals.circulating_cents))
+      + stat("系统盈亏", coins(d.system_pnl_cents, true))
+      + stat("手续费已销毁", coins(d.fees_burned_cents))
+      + "</div>"
+      + "<p>" + (d.totals.ok ? "账本平衡：所有余额 + 托管权利金 = 流通量。" : "账本不平衡，需要检查。") + "</p>"
+      + "</section>";
+    html += '<h2 class="section">客户</h2><section class="card"><table class="admin-table"><thead><tr><th>邮箱</th><th class="num">余额</th><th class="num">托管</th><th class="num">持仓</th></tr></thead><tbody>';
+    d.clients.forEach(function (c) {
+      html += "<tr><td>" + esc(c.email) + (c.is_admin ? " · 管理" : "") + "</td><td class=\"num\">" + formatCoins(c.balance_cents) + "</td><td class=\"num\">" + formatCoins(c.escrow_cents) + "</td><td class=\"num\">" + esc(c.open_positions) + "</td></tr>";
+    });
+    html += "</tbody></table></section>";
+    html += '<h2 class="section">每只股票上押了多少</h2><section class="card">';
+    if (!d.exposure.length) html += '<p class="empty">现在没有未到期的仓。</p>';
+    else {
+      html += '<table class="admin-table"><thead><tr><th>标的</th><th>方向</th><th class="num">名义</th><th class="num">笔数</th></tr></thead><tbody>';
+      d.exposure.forEach(function (e) {
+        html += "<tr><td>" + esc(e.name) + "<div class=\"muted\">" + esc(e.symbol) + "</div></td><td>" + sideLabel(e.side) + "</td><td class=\"num\">" + formatCoins(e.notional_cents) + "</td><td class=\"num\">" + e.positions + "</td></tr>";
+      });
+      html += "</tbody></table>";
+    }
+    html += "</section>";
+    html += '<h2 class="section">大单（名义 ≥ 5 万）</h2><section class="card">';
+    if (!d.large_orders.length) html += '<p class="empty">还没有达到门槛的订单。</p>';
+    else {
+      html += '<table class="admin-table"><thead><tr><th>标的</th><th>状态</th><th class="num">名义</th></tr></thead><tbody>';
+      d.large_orders.forEach(function (o) {
+        html += "<tr><td>" + esc(o.name) + " " + sideLabel(o.side) + " " + o.tenor + "天<div class=\"muted\">" + esc(o.symbol) + "</div></td><td>" + esc(o.status) + "</td><td class=\"num\">" + formatCoins(o.notional_cents) + "</td></tr>";
+      });
+      html += "</tbody></table>";
+    }
+    html += "</section>";
+    return html;
+  }
+
   function renderDash() {
+    if (isLive()) {
+      var html = '<section class="panel">'
+        + '<div class="k">我的账户</div>'
+        + '<div class="nav-hero">' + coins(state.client_cents) + "</div>"
+        + '<div class="stat-grid">'
+        + stat("我的增发", coins(state.minted_cents))
+        + stat("我的销毁", coins(state.burned_cents))
+        + stat("托管权利金", coins(state.escrow_cents))
+        + stat("可用余额", coins(state.client_cents))
+        + "</div>"
+        + "<p>系统是唯一对手方。你赚钱，就多印太空币给你；你亏钱或交手续费，就把那些烧掉。这些记录在统一账本里。</p>"
+        + "</section>";
+      if (session.me.profile && session.me.profile.is_admin) {
+        html += '<section class="card" style="margin-top:12px"><p>你是管理员，可以看全部客户、系统盈亏和每只股票的敞口。</p>'
+          + '<button type="button" class="primary" data-action="goto" data-value="admin">打开管理页</button></section>';
+      }
+      html += renderBoard();
+      html += '<h2 class="section">增发 / 销毁记录</h2><section class="card">';
+      if (!state.events.length) html += '<p class="empty">还没有流水。</p>';
+      else state.events.forEach(function (ev) { html += renderEvent(ev); });
+      html += "</section>";
+      return html;
+    }
     var ok = T.identityHolds(state);
     var html = '<section class="panel">'
       + '<div class="k">币净值 · 储备 / 流通量</div>'
       + '<div class="nav-hero">' + formatNav(T.nav(state)) + "</div>"
-      + '<p class="muted">USDT / 枚。储备固定 1,000,000 USDT。销毁会抬高净值，增发会稀释净值。</p>'
+      + '<p class="muted">USDT / 枚。这是本机试用账，不计入统一账本。</p>'
       + '<div class="stat-grid">'
       + stat("流通量", coins(state.supply_cents))
       + stat("累计增发", coins(state.minted_cents))
@@ -820,7 +1043,6 @@
       + stat("系统库存", coins(state.system_cents))
       + "</div>"
       + "<p>" + (ok ? "账本平衡：余额 + 系统库存 + 托管 = 流通量。" : "账本不平，建议在钱包里重置。") + "</p>"
-      + '<p class="muted">初始发行 1 亿枚不计入累计增发。累计销毁含手续费和结算亏损。客户净盈利才增发，净亏损才销毁，净额等于赔付减去权利金。手续费在下单时就销毁。</p>'
       + "<p>系统是唯一对手方，不对冲。你赚钱，就多印太空币给你；你亏钱，就把亏掉的那些烧掉。</p>"
       + "</section>";
     html += '<h2 class="section">增发 / 销毁记录</h2><section class="card">';
@@ -830,7 +1052,8 @@
       state.events.forEach(function (ev) { html += renderEvent(ev); });
     }
     html += "</section>";
-    html += '<p class="muted hint">这些记录只在本机 localStorage，单人模拟，不会上传。</p>';
+    html += '<p class="muted hint">这些记录只在本机 localStorage，试用账不会上传。</p>';
+    if (apiOn()) html += renderBoard();
     return html;
   }
 
@@ -846,7 +1069,22 @@
 
   function renderHeader() {
     document.getElementById("balance").innerHTML = coins(state.client_cents);
-    document.getElementById("nav-label").textContent = "净值 " + formatNav(T.nav(state)) + " USDT";
+    var nav = document.getElementById("nav-label");
+    var chip = document.getElementById("auth-chip");
+    if (isLive()) {
+      var mail = session.me.profile && session.me.profile.email ? session.me.profile.email : "已登录";
+      nav.innerHTML = esc(mail) + ' <span class="mode-badge live">统一账本</span>';
+      if (chip) { chip.textContent = "退出"; chip.classList.add("on"); chip.setAttribute("data-action", "logout"); }
+    } else {
+      nav.innerHTML = (apiOn() ? "试用 · 不入总账" : "净值 " + formatNav(T.nav(state)) + " USDT")
+        + (apiOn() ? ' <span class="mode-badge">试用</span>' : "");
+      if (chip) {
+        chip.style.display = apiOn() ? "" : "none";
+        chip.textContent = "登录";
+        chip.classList.remove("on");
+        chip.setAttribute("data-action", "auth");
+      }
+    }
     var openCount = state.positions.filter(function (p) { return p.status === "open"; }).length;
     var current = navTab();
     document.querySelectorAll(".tabbar button").forEach(function (btn) {
@@ -867,6 +1105,7 @@
     if (route.view === "wallet") return renderWallet();
     if (route.view === "dash") return renderDash();
     if (route.view === "guide") return renderGuide();
+    if (route.view === "admin") return renderAdmin();
     return renderHome();
   }
 
@@ -977,6 +1216,85 @@
     });
   }
 
+  function startAuth() {
+    if (!apiOn()) {
+      toast("统一账本还没接上，现在只能本机试用");
+      return;
+    }
+    authStep = { stage: "email" };
+    openSheet(
+      "登录统一账本",
+      "<p>用邮箱收取 6 位验证码。登录后，余额和持仓记在统一账本，换手机也能继续。</p><p>不登录也可以试用，但试用不会写入总账。</p>"
+        + '<input id="auth-email" type="email" inputmode="email" autocomplete="email" placeholder="邮箱">',
+      "发送验证码",
+      submitAuth
+    );
+    setTimeout(function () {
+      var el = document.getElementById("auth-email");
+      if (el) el.focus();
+    }, 50);
+  }
+
+  async function submitAuth() {
+    if (busy || !authStep) return;
+    if (authStep.stage === "email") {
+      var emailInput = document.getElementById("auth-email");
+      var email = emailInput ? emailInput.value : "";
+      busy = true;
+      try {
+        var started = await TKB_API.startOtp(email);
+        if (started.status !== 200 || !started.json.ok) {
+          toast((started.json && started.json.error) || "发送失败");
+          return;
+        }
+        authStep = { stage: "code", email: started.json.email };
+        document.getElementById("sheet-title").textContent = "输入验证码";
+        document.getElementById("sheet-body").innerHTML = "<p>验证码已发到 " + esc(started.json.email) + "。</p>"
+          + (started.json.code ? '<p class="muted">测试环境验证码：' + esc(started.json.code) + "</p>" : "")
+          + '<input id="auth-code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="6 位验证码">';
+        document.getElementById("sheet-confirm").textContent = "登录";
+        var codeInput = document.getElementById("auth-code");
+        if (codeInput) codeInput.focus();
+      } catch (err) {
+        toast(err.message || "发送失败");
+      } finally {
+        busy = false;
+      }
+      return;
+    }
+    var box = document.getElementById("auth-code");
+    var code = box ? box.value : "";
+    busy = true;
+    try {
+      var verified = await TKB_API.verifyOtp(authStep.email, code);
+      if (verified.status !== 200 || !verified.json.token) {
+        toast((verified.json && verified.json.error) || "登录失败");
+        return;
+      }
+      var me = await TKB_API.me();
+      if (me.status !== 200 || !me.json.profile) {
+        toast("登录成功，但账户加载失败");
+        return;
+      }
+      applySession(verified.json.token, me.json);
+      closeSheet();
+      authStep = null;
+      render();
+      toast(verified.json.created ? "欢迎，已为你开户并发放 1,000,000 枚" : "欢迎回来");
+    } catch (err) {
+      toast(err.message || "登录失败");
+    } finally {
+      busy = false;
+    }
+  }
+
+  function logout() {
+    clearSession();
+    if (route.view === "admin") go("");
+    else render();
+    toast("已退出，现在是本机试用");
+  }
+
   function askReset() {
     openSheet(
       "重置模拟",
@@ -1017,7 +1335,7 @@
       }
       marketError = market ? "网络不可用，正在用本机缓存的行情" : "行情加载失败";
     }
-    if (market && market.underlyings) {
+    if (market && market.underlyings && !isLive()) {
       var refunded = T.refundDelisted(state, market.underlyings, new Date().toISOString());
       if (refunded.length) {
         save();
@@ -1030,6 +1348,8 @@
       } else if (manual && !marketError) {
         toast("行情已更新");
       }
+    } else if (manual && !marketError && isLive()) {
+      toast("行情已更新");
     }
     if (silent && route.view === "order" && document.activeElement && document.activeElement.id === "notional") {
       fillBill();
@@ -1273,8 +1593,10 @@
       if (simPosition) document.getElementById("sheet-body").innerHTML = renderSimBody();
       return;
     }
-    if (action === "test-settle") { askTestSettle(Number(value)); return; }
-    if (action === "reset-ask") { askReset(); }
+    if (action === "test-settle") { if (!isLive()) askTestSettle(Number(value)); return; }
+    if (action === "auth") { startAuth(); return; }
+    if (action === "logout") { logout(); return; }
+    if (action === "reset-ask") { if (!isLive()) askReset(); }
   });
 
   document.body.addEventListener("input", function (event) {
@@ -1314,6 +1636,10 @@
   render();
   loadMarket(false);
   scheduleLive(400);
+  var boot = (window.TKB_API && TKB_API.restoreSession) ? TKB_API.restoreSession() : Promise.resolve();
+  boot.then(function () {
+    return Promise.all([refreshLive(), loadBoard()]);
+  }).then(function () { render(); });
 
   // Read-only snapshot for QA / debugging. Does not change behaviour.
   window.__tkbQuotes = function () {

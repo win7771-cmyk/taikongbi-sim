@@ -5,3 +5,7 @@ venv/
 .DS_Store
 node_modules/
 site/data/*.json.tmp
+
+server/.data/
+server/.env
+site/js/config.local.js

@@ -21,6 +21,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: npm
+          cache-dependency-path: server/package-lock.json
 
       - name: Unpack icons if needed
         run: python3 scripts/decode_icons.py
@@ -29,4 +31,11 @@ jobs:
         run: python -m unittest discover -s tests -v
 
       - name: Browser pricing engine
-        run: node tests/test_pricing.cjs
+        run: |
+          node tests/test_pricing.cjs
+          node tests/test_live.cjs
+
+      - name: Ledger and API
+        run: |
+          npm ci --prefix server
+          node --test tests/test_ledger.cjs tests/test_api.cjs tests/test_sql_fn.cjs tests/test_formula_shared.cjs tests/test_bots.cjs tests/test_edge_logic.cjs

@@ -8,12 +8,12 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="太空币">
   <title>太空币模拟</title>
   <link rel="icon" href="favicon.svg?v=4" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <meta name="apple-mobile-web-app-title" content="太空币">
-  <link rel="stylesheet" href="css/app.css?v=9">
+  <link rel="stylesheet" href="css/app.css?v=12">
 </head>
 <body>
   <div class="app">
@@ -29,6 +29,7 @@
       <div class="balance-wrap">
         <div class="balance-k">可用太空币</div>
         <div class="balance" id="balance">—</div>
+        <button type="button" class="auth-chip" id="auth-chip" data-action="auth">登录</button>
       </div>
     </div>
     <main id="main" tabindex="-1"></main>
@@ -52,10 +53,12 @@
       </div>
     </div>
   </div>
+  <script src="js/config.js?v=3"></script>
   <script src="js/holidays.js?v=1"></script>
   <script src="js/pricing.js?v=7"></script>
   <script src="js/live.js?v=1"></script>
-  <script src="js/app.js?v=11"></script>
+  <script src="js/api.js?v=2"></script>
+  <script src="js/app.js?v=14"></script>
   <noscript><p class="banner">请开启 JavaScript。这是一个纯静态模拟页面。</p></noscript>
 </body>
 </html>

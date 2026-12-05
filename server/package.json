@@ -1,0 +1,18 @@
+{
+  "name": "taikongbi-server",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Portable Node API for the 太空币 ledger. Works with any Postgres, including Supabase and a later VPS.",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "settle": "node bin/settle.js",
+    "test": "node --test ../tests/test_ledger.cjs ../tests/test_api.cjs ../tests/test_sql_fn.cjs ../tests/test_formula_shared.cjs ../tests/test_bots.cjs ../tests/test_edge_logic.cjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
+}
