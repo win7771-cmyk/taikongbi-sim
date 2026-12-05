@@ -28,6 +28,21 @@ jobs:
         run: |
           git fetch --depth=1 origin gh-pages && git show origin/gh-pages:data/market.json > /tmp/published.json || true
           python3 scripts/merge_market.py /tmp/published.json site/data/market.json
+      - name: Unpack iPhone and web app icons
+        run: python3 scripts/decode_icons.py
+
+      - name: Commit icons to main when they are not already in the tree
+        run: |
+          if git ls-files --error-unmatch site/apple-touch-icon.png site/icon-192.png site/icon-512.png >/dev/null 2>&1; then
+            echo "icons already tracked"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add site/apple-touch-icon.png site/icon-192.png site/icon-512.png
+          git commit -m "Add iPhone and web app icons from logo F"
+          git push origin HEAD:main || echo "could not push icons to main; they will still ship on Pages"
+
 
       - name: Publish site/ to gh-pages
         uses: peaceiris/actions-gh-pages@v4
