@@ -1,0 +1,857 @@
+{
+  "version": 1,
+  "description": "30 scripted trader bots for the 太空币 paper contest. They do not run unless explicitly invoked with --live.",
+  "limits": {
+    "min_notional_coins": 2000,
+    "max_notional_coins": 30000,
+    "max_open_positions": 8,
+    "max_new_orders_per_run": 2,
+    "min_balance_buffer_mult": 2,
+    "large_notional_coins": 50000,
+    "market_hours_only": true
+  },
+  "traders": [
+    {
+      "id": "bot01",
+      "email": "bot01.trend@bots.taikongbi.local",
+      "display_name": "趋势跟随",
+      "style": "trend",
+      "markets": [
+        "CN",
+        "HK",
+        "US"
+      ],
+      "sides": [
+        "call",
+        "put"
+      ],
+      "tenors": [
+        15,
+        30
+      ],
+      "bias": "follow_1d",
+      "notional_coins": [
+        8000,
+        15000
+      ],
+      "max_open": 6,
+      "max_new_per_run": 2,
+      "notes": "追1日涨跌方向：涨则看涨，跌则看跌"
+    },
+    {
+      "id": "bot02",
+      "email": "bot02.dip@bots.taikongbi.local",
+      "display_name": "逢低买入",
+      "style": "dip_buy",
+      "markets": [
+        "CN",
+        "HK",
+        "US"
+      ],
+      "sides": [
+        "call"
+      ],
+      "tenors": [
+        15,
+        30
+      ],
+      "bias": "dip_call",
+      "notional_coins": [
+        8000,
+        12000
+      ],
+      "max_open": 6,
+      "max_new_per_run": 2,
+      "notes": "当日下跌时买看涨"
+    },
+    {
+      "id": "bot03",
+      "email": "bot03.putonly@bots.taikongbi.local",
+      "display_name": "只做看跌",
+      "style": "put_only",
+      "markets": [
+        "CN",
+        "HK",
+        "US"
+      ],
+      "sides": [
+        "put"
+      ],
+      "tenors": [
+        15,
+        30
+      ],
+      "bias": "always_put",
+      "notional_coins": [
+        5000,
+        12000
+      ],
+      "max_open": 5,
+      "max_new_per_run": 1,
+      "notes": "只买看跌"
+    },
+    {
+      "id": "bot04",
+      "email": "bot04.callonly@bots.taikongbi.local",
+      "display_name": "只做看涨",
+      "style": "call_only",
+      "markets": [
+        "CN",
+        "HK",
+        "US"
+      ],
+      "sides": [
+        "call"
+      ],
+      "tenors": [
+        15,
+        30
+      ],
+      "bias": "always_call",
+      "notional_coins": [
+        5000,
+        12000
+      ],
+      "max_open": 5,
+      "max_new_per_run": 1,
+      "notes": "只买看涨"
+    },
+    {
+      "id": "bot05",
+      "email": "bot05.short15@bots.taikongbi.local",
+      "display_name": "十五天短线",
+      "style": "short_15d",
+      "markets": [
+        "CN",
+        "HK",
+        "US"
+      ],
+      "sides": [
+        "call",
+        "put"
+      ],
+      "tenors": [
+        15
+      ],
+      "bias": "follow_1d",
+      "notional_coins": [
+        5000,
+        10000
+      ],
+      "max_open": 8,
+      "max_new_per_run": 2,
+      "notes": "只用15天期限"
+    },
+    {
+      "id": "bot06",
+      "email": "bot06.long30@bots.taikongbi.local",
+      "display_name": "三十天重仓",
+      "style": "heavy_30d",
+      "markets": [
+        "CN",
+        "HK",
+        "US"
+      ],
+      "sides": [
+        "call",
+        "put"
+      ],
+      "tenors": [
+        30
+      ],
+      "bias": "follow_1d",
+      "notional_coins": [
+        20000,
+        30000
+      ],
+      "max_open": 4,
+      "max_new_per_run": 1,
+      "notes": "只用30天，单笔更大但仍低于5万大单线"
+    },
+    {
+      "id": "bot07",
+      "email": "bot07.hivol@bots.taikongbi.local",
+      "display_name": "高波动猎手",
+      "style": "high_vol",
+      "markets": [
+        "CN",
+        "HK",
+        "US"
+      ],
+      "sides": [
+        "call",
+        "put"
+      ],
+      "tenors": [
+        15,
+        30
+      ],
+      "bias": "highest_sigma",
+      "notional_coins": [
+        5000,
+        10000
+      ],
+      "max_open": 5,
+      "max_new_per_run": 1,
+      "notes": "选波动率最高的标的"
+    },
+    {
+      "id": "bot08",
+      "email": "bot08.lovol@bots.taikongbi.local",
+      "display_name": "低波动稳健",
+      "style": "low_vol",
+      "markets": [
+        "CN",
+        "HK",
+        "US"
+      ],
+      "sides": [
+        "call"
+      ],
+      "tenors": [
+        30
+      ],
+      "bias": "lowest_sigma",
+      "notional_coins": [
+        8000,
+        15000
+      ],
+      "max_open": 4,
+      "max_new_per_run": 1,
+      "notes": "选波动率最低的标的，偏30天看涨"
+    },
+    {
+      "id": "bot09",
+      "email": "bot09.us@bots.taikongbi.local",
+      "display_name": "只做美股",
+      "style": "us_only",
+      "markets": [
+        "US"
+      ],
+      "sides": [
+        "call",
+        "put"
+      ],
+      "tenors": [
+        15,
+        30
+      ],
+      "bias": "follow_1d",
+      "notional_coins": [
+        8000,
+        15000
+      ],
+      "max_open": 5,
+      "max_new_per_run": 1,
+      "notes": "只在美股开市时交易"
+    },
+    {
+      "id": "bot10",
+      "email": "bot10.hk@bots.taikongbi.local",
+      "display_name": "只做港股",
+      "style": "hk_only",
+      "markets": [
+        "HK"
+      ],
+      "sides": [
+        "call",
+        "put"
+      ],
+      "tenors": [
+        15,
+        30
+      ],
+      "bias": "follow_1d",
+      "notional_coins": [
+        8000,
+        15000
+      ],
+      "max_open": 5,
+      "max_new_per_run": 1,
+      "notes": "只在港股开市时交易"
+    },
+    {
+      "id": "bot11",
+      "email": "bot11.cn@bots.taikongbi.local",
+      "display_name": "只做A股",
+      "style": "cn_only",
+      "markets": [
+        "CN"
+      ],
+      "sides": [
+        "call",
+        "put"
+      ],
+      "tenors": [
+        15,
+        30
+      ],
+      "bias": "follow_1d",
+      "notional_coins": [
+        8000,
+        15000
+      ],
+      "max_open": 5,
+      "max_new_per_run": 1,
+      "notes": "只在A股开市时交易"
+    },
+    {
+      "id": "bot12",
+      "email": "bot12.revert@bots.taikongbi.local",
+      "display_name": "均值回归",
+      "style": "mean_revert",
+      "markets": [
+        "CN",
+        "HK",
+        "US"
+      ],
+      "sides": [
+        "call",
+        "put"
+      ],
+      "tenors": [
+        15,
+        30
+      ],
+      "bias": "fade_1d",
+      "notional_coins": [
+        8000,
+        12000
+      ],
+      "max_open": 6,
+      "max_new_per_run": 2,
+      "notes": "涨则看跌，跌则看涨"
+    },
+    {
+      "id": "bot13",
+      "email": "bot13.breakout@bots.taikongbi.local",
+      "display_name": "突破动量",
+      "style": "breakout",
+      "markets": [
+        "CN",
+        "HK",
+        "US"
+      ],
+      "sides": [
+        "call",
+        "put"
+      ],
+      "tenors": [
+        15
+      ],
+      "bias": "big_move_follow",
+      "notional_coins": [
+        8000,
+        15000
+      ],
+      "max_open": 5,
+      "max_new_per_run": 1,
+      "notes": "只做当日涨跌幅较大的方向"
+    },
+    {
+      "id": "bot14",
+      "email": "bot14.bluechip@bots.taikongbi.local",
+      "display_name": "蓝筹稳健",
+      "style": "blue_chip",
+      "markets": [
+        "CN",
+        "HK",
+        "US"
+      ],
+      "sides": [
+        "call"
+      ],
+      "tenors": [
+        30
+      ],
+      "bias": "named",
+      "symbols": [
+        "600519.SS",
+        "600036.SS",
+        "0005.HK",
+        "0700.HK",
+        "AAPL",
+        "MSFT"
+      ],
+      "notional_coins": [
+        10000,
+        20000
+      ],
+      "max_open": 4,
+      "max_new_per_run": 1,
+      "notes": "只做指定蓝筹，偏30天看涨"
+    },
+    {
+      "id": "bot15",
+      "email": "bot15.tech@bots.taikongbi.local",
+      "display_name": "科技成长",
+      "style": "tech",
+      "markets": [
+        "US",
+        "HK",
+        "CN"
+      ],
+      "sides": [
+        "call",
+        "put"
+      ],
+      "tenors": [
+        15,
+        30
+      ],
+      "bias": "named",
+      "symbols": [
+        "AAPL",
+        "NVDA",
+        "MSFT",
+        "GOOGL",
+        "META",
+        "AMD",
+        "0700.HK",
+        "1810.HK",
+        "688981.SS"
+      ],
+      "notional_coins": [
+        8000,
+        15000
+      ],
+      "max_open": 6,
+      "max_new_per_run": 2,
+      "notes": "科技股篮子"
+    },
+    {
+      "id": "bot16",
+      "email": "bot16.finance@bots.taikongbi.local",
+      "display_name": "金融保险",
+      "style": "finance",
+      "markets": [
+        "CN",
+        "HK"
+      ],
+      "sides": [
+        "call",
+        "put"
+      ],
+      "tenors": [
+        30
+      ],
+      "bias": "named",
+      "symbols": [
+        "600036.SS",
+        "601318.SS",
+        "601398.SS",
+        "0005.HK",
+        "1299.HK",
+        "2318.HK",
+        "0388.HK"
+      ],
+      "notional_coins": [
+        8000,
+        15000
+      ],
+      "max_open": 4,
+      "max_new_per_run": 1,
+      "notes": "银行保险交易所"
+    },
+    {
+      "id": "bot17",
+      "email": "bot17.small@bots.taikongbi.local",
+      "display_name": "小额高频",
+      "style": "small_frequent",
+      "markets": [
+        "CN",
+        "HK",
+        "US"
+      ],
+      "sides": [
+        "call",
+        "put"
+      ],
+      "tenors": [
+        15
+      ],
+      "bias": "follow_1d",
+      "notional_coins": [
+        2000,
+        5000
+      ],
+      "max_open": 8,
+      "max_new_per_run": 2,
+      "notes": "小名义、最多开8笔"
+    },
+    {
+      "id": "bot18",
+      "email": "bot18.large@bots.taikongbi.local",
+      "display_name": "大额稀疏",
+      "style": "large_rare",
+      "markets": [
+        "CN",
+        "HK",
+        "US"
+      ],
+      "sides": [
+        "call",
+        "put"
+      ],
+      "tenors": [
+        30
+      ],
+      "bias": "follow_1d",
+      "notional_coins": [
+        25000,
+        30000
+      ],
+      "max_open": 3,
+      "max_new_per_run": 1,
+      "notes": "单笔较大但仍低于5万枚大单门槛"
+    },
+    {
+      "id": "bot19",
+      "email": "bot19.hedge@bots.taikongbi.local",
+      "display_name": "对冲双侧",
+      "style": "hedged",
+      "markets": [
+        "CN",
+        "HK",
+        "US"
+      ],
+      "sides": [
+        "call",
+        "put"
+      ],
+      "tenors": [
+        15
+      ],
+      "bias": "both_sides",
+      "notional_coins": [
+        5000,
+        8000
+      ],
+      "max_open": 6,
+      "max_new_per_run": 2,
+      "notes": "同一标的尽量同时开看涨和看跌"
+    },
+    {
+      "id": "bot20",
+      "email": "bot20.contra@bots.taikongbi.local",
+      "display_name": "逆向投资",
+      "style": "contrarian",
+      "markets": [
+        "CN",
+        "HK",
+        "US"
+      ],
+      "sides": [
+        "call",
+        "put"
+      ],
+      "tenors": [
+        30
+      ],
+      "bias": "fade_1d",
+      "notional_coins": [
+        8000,
+        15000
+      ],
+      "max_open": 5,
+      "max_new_per_run": 1,
+      "notes": "逆当日方向，偏30天"
+    },
+    {
+      "id": "bot21",
+      "email": "bot21.adr@bots.taikongbi.local",
+      "display_name": "中概互联网",
+      "style": "china_internet",
+      "markets": [
+        "US",
+        "HK"
+      ],
+      "sides": [
+        "call",
+        "put"
+      ],
+      "tenors": [
+        15,
+        30
+      ],
+      "bias": "named",
+      "symbols": [
+        "BABA",
+        "PDD",
+        "JD",
+        "BIDU",
+        "9988.HK",
+        "9618.HK",
+        "1024.HK",
+        "9999.HK"
+      ],
+      "notional_coins": [
+        8000,
+        15000
+      ],
+      "max_open": 6,
+      "max_new_per_run": 2,
+      "notes": "中概与港股互联网"
+    },
+    {
+      "id": "bot22",
+      "email": "bot22.consumer@bots.taikongbi.local",
+      "display_name": "消费白酒",
+      "style": "consumer",
+      "markets": [
+        "CN"
+      ],
+      "sides": [
+        "call",
+        "put"
+      ],
+      "tenors": [
+        15,
+        30
+      ],
+      "bias": "named",
+      "symbols": [
+        "600519.SS",
+        "000858.SZ",
+        "000333.SZ"
+      ],
+      "notional_coins": [
+        8000,
+        15000
+      ],
+      "max_open": 4,
+      "max_new_per_run": 1,
+      "notes": "茅台、五粮液、美的"
+    },
+    {
+      "id": "bot23",
+      "email": "bot23.semi@bots.taikongbi.local",
+      "display_name": "半导体",
+      "style": "semi",
+      "markets": [
+        "US",
+        "CN"
+      ],
+      "sides": [
+        "call",
+        "put"
+      ],
+      "tenors": [
+        15,
+        30
+      ],
+      "bias": "named",
+      "symbols": [
+        "NVDA",
+        "AMD",
+        "688981.SS"
+      ],
+      "notional_coins": [
+        8000,
+        15000
+      ],
+      "max_open": 4,
+      "max_new_per_run": 1,
+      "notes": "英伟达、超威、中芯"
+    },
+    {
+      "id": "bot24",
+      "email": "bot24.ev@bots.taikongbi.local",
+      "display_name": "电动车",
+      "style": "ev",
+      "markets": [
+        "US",
+        "HK",
+        "CN"
+      ],
+      "sides": [
+        "call",
+        "put"
+      ],
+      "tenors": [
+        15,
+        30
+      ],
+      "bias": "named",
+      "symbols": [
+        "TSLA",
+        "NIO",
+        "LI",
+        "XPEV",
+        "2015.HK",
+        "002594.SZ",
+        "1211.HK"
+      ],
+      "notional_coins": [
+        8000,
+        15000
+      ],
+      "max_open": 6,
+      "max_new_per_run": 2,
+      "notes": "特斯拉与中概、A/港股汽车"
+    },
+    {
+      "id": "bot25",
+      "email": "bot25.cheapvol@bots.taikongbi.local",
+      "display_name": "低波动买入",
+      "style": "buy_cheap_vol",
+      "markets": [
+        "CN",
+        "HK",
+        "US"
+      ],
+      "sides": [
+        "call",
+        "put"
+      ],
+      "tenors": [
+        30
+      ],
+      "bias": "low_sigma_follow",
+      "notional_coins": [
+        8000,
+        12000
+      ],
+      "max_open": 5,
+      "max_new_per_run": 1,
+      "notes": "波动率偏低时才开仓"
+    },
+    {
+      "id": "bot26",
+      "email": "bot26.richvol@bots.taikongbi.local",
+      "display_name": "高波动买入",
+      "style": "buy_rich_vol",
+      "markets": [
+        "CN",
+        "HK",
+        "US"
+      ],
+      "sides": [
+        "call",
+        "put"
+      ],
+      "tenors": [
+        15
+      ],
+      "bias": "high_sigma_follow",
+      "notional_coins": [
+        5000,
+        10000
+      ],
+      "max_open": 5,
+      "max_new_per_run": 1,
+      "notes": "波动率偏高时才开仓"
+    },
+    {
+      "id": "bot27",
+      "email": "bot27.rotate15@bots.taikongbi.local",
+      "display_name": "十五天轮动",
+      "style": "rotate_15d",
+      "markets": [
+        "CN",
+        "HK",
+        "US"
+      ],
+      "sides": [
+        "call",
+        "put"
+      ],
+      "tenors": [
+        15
+      ],
+      "bias": "rotate",
+      "notional_coins": [
+        6000,
+        10000
+      ],
+      "max_open": 8,
+      "max_new_per_run": 2,
+      "notes": "轮流覆盖不同市场的15天仓"
+    },
+    {
+      "id": "bot28",
+      "email": "bot28.patient30@bots.taikongbi.local",
+      "display_name": "耐心三十天",
+      "style": "patient_30d",
+      "markets": [
+        "CN",
+        "HK",
+        "US"
+      ],
+      "sides": [
+        "call"
+      ],
+      "tenors": [
+        30
+      ],
+      "bias": "follow_1d",
+      "notional_coins": [
+        10000,
+        18000
+      ],
+      "max_open": 3,
+      "max_new_per_run": 1,
+      "notes": "最多3笔30天看涨，出手少"
+    },
+    {
+      "id": "bot29",
+      "email": "bot29.diversify@bots.taikongbi.local",
+      "display_name": "分散组合",
+      "style": "diversified",
+      "markets": [
+        "CN",
+        "HK",
+        "US"
+      ],
+      "sides": [
+        "call",
+        "put"
+      ],
+      "tenors": [
+        15,
+        30
+      ],
+      "bias": "one_per_market",
+      "notional_coins": [
+        5000,
+        8000
+      ],
+      "max_open": 6,
+      "max_new_per_run": 2,
+      "notes": "尽量每个市场各下一笔"
+    },
+    {
+      "id": "bot30",
+      "email": "bot30.equal@bots.taikongbi.local",
+      "display_name": "等权篮子",
+      "style": "equal_weight",
+      "markets": [
+        "CN",
+        "HK",
+        "US"
+      ],
+      "sides": [
+        "call"
+      ],
+      "tenors": [
+        30
+      ],
+      "bias": "rotate_named",
+      "symbols": [
+        "600519.SS",
+        "0700.HK",
+        "AAPL",
+        "NVDA",
+        "TSLA",
+        "300750.SZ"
+      ],
+      "notional_coins": [
+        8000,
+        10000
+      ],
+      "max_open": 6,
+      "max_new_per_run": 1,
+      "notes": "在固定篮子里轮流做30天看涨"
+    }
+  ]
+}

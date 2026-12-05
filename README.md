@@ -2,7 +2,7 @@
 
 手机优先的中文网页，模拟太空币期权。给刘东杰在手机上先用。
 
-**虚拟币，不涉及真钱。没有区块链，也不用登录。**
+**虚拟币，不涉及真钱。没有区块链。** 可以不登录试用（账只在本机）；也可以登录邮箱，把账户记到统一账本。
 
 站点：**https://win7771-cmyk.github.io/taikongbi-sim/**
 
@@ -26,7 +26,7 @@ GitHub Pages 从 **`gh-pages` 分支根目录**发布（Settings → Pages → S
 - 钱包起始 **1,000,000** 枚虚拟太空币。「钱包」里可以重置。
 - 「持仓」列出未到期合约。`market.json` 里出现到期日或更晚的收盘价时，打开页面会自动现金结算。不想等：每笔持仓有 **模拟快进**，可以假设涨跌 0 / ±5% / ±10% 立刻结算。
 - 「总览」有流通量、累计增发、累计销毁、净值，以及增发/销毁流水。「玩法」是完整的规则说明。
-- 余额、持仓、流水都在这台手机浏览器的 **localStorage**，单人模拟，不上传。
+- 不登录时，余额、持仓、流水都在这台手机浏览器的 **localStorage**，试用账不上传、不入总账。登录后记在服务器的统一账本。
 
 顶部红条：**模拟游戏，虚拟币，不涉及真钱**。
 
@@ -84,11 +84,52 @@ python3 -m http.server 8765 --directory site
 
 浏览器打开 http://127.0.0.1:8765/ 。用手机宽度看。
 
+
 定价自检（不联网）：
 
 ```bash
 python3 -m unittest discover -s tests -v
 node tests/test_pricing.cjs
+node tests/test_live.cjs
+```
+
+统一账本（登录、下单、结算、管理页）的本地测试：
+
+```bash
+npm ci --prefix server
+node --test tests/test_ledger.cjs tests/test_api.cjs
+```
+
+本地同时打开网页和账本接口（试用仍是本机；登录走接口）：
+
+```bash
+# 终端 1
+AUTH_TEST_MODE=1 JWT_SECRET=dev-secret SERVICE_SECRET=dev-secret node server/src/index.js
+
+# 终端 2
+python3 -m http.server 8765 --directory site
+```
+
+浏览器打开 http://127.0.0.1:8765/?api=http://127.0.0.1:8787 ，点右上角「登录」。`AUTH_TEST_MODE=1` 时，验证码会直接显示在登录框里，不会真的发邮件。到期结算：`node server/bin/settle.js`。
+
+## 统一账本（第二步）
+
+交易规则不变。登录后，计价和下单在服务器完成：服务器自己向腾讯行情取价，波动率仍用 `market.json`，并用同一套公式算权利金和手续费。开户增发 1,000,000 枚。不登录的试用模式保留，不写入总账。旧的本机仓位不迁移。
+
+有两条可以互换的部署路径，账本写入都走同一套普通 Postgres 函数（`app.place_order`、`app.settle_position` 等）：
+
+- **免费 Supabase 路径**（测试用，不需要一台一直开着的 Node 主机）：邮箱 OTP 用 Supabase Auth，下单和管理总览用 Edge Functions，到期结算用 `pg_cron` 加上 GitHub Actions 保活。在 `site/js/config.js` 填 `supabaseUrl` 和 `supabaseAnonKey`。部署步骤和需要从控制台取出的密钥见 `docs/free-supabase.md`。脚本是 `scripts/deploy_supabase.sh`。
+- **可移植 Node 路径**（本地，或以后迁到台湾服务器）：`server/`。把 `apiBase` 写成接口地址，或打开页面时加 `?api=http://…`。`apiBase` 优先于 Supabase 路径。
+
+免费云项目 `taikongbi-sim`（ref `husewqguvmiojyhxhtti`）已经建好，但密钥还没有接入，暂时不要部署。
+
+「总览」里有比赛排行榜。30 个脚本交易机器人在 `scripts/bots/`，默认只做 dry-run，不会真下单。以后可用 GitHub Action「Trader bots」在交易时段跑。
+
+统一账本本地测试：
+
+```bash
+npm ci --prefix server
+node --test tests/test_ledger.cjs tests/test_api.cjs tests/test_sql_fn.cjs tests/test_formula_shared.cjs tests/test_bots.cjs tests/test_edge_logic.cjs
 ```
 
 ## 发布

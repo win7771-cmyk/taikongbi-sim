@@ -1,0 +1,30 @@
+name: Ledger keep-alive and settle
+
+# Pings the free Supabase project so it is less likely to pause after a week idle,
+# and runs expiry settlement through the Edge Function.
+# Needs repo secrets SUPABASE_URL and SERVICE_ROLE_KEY. Does nothing if they are missing.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "20 0,8,16 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  settle:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call settle_expired
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SERVICE_ROLE_KEY: ${{ secrets.SERVICE_ROLE_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SERVICE_ROLE_KEY" ]; then
+            echo "Secrets are not set; skip. Add SUPABASE_URL and SERVICE_ROLE_KEY when the project keys are in GitHub Secrets."
+            exit 0
+          fi
+          curl -sS -o /tmp/settle.json -w "%{http_code}"             -X POST "${SUPABASE_URL%/}/functions/v1/settle_expired"             -H "Authorization: Bearer $SERVICE_ROLE_KEY"             -H "apikey: $SERVICE_ROLE_KEY"             -H "Content-Type: application/json"             -d '{}' | tee /tmp/settle.status
+          echo
+          test "$(cat /tmp/settle.status)" -ge 200 && test "$(cat /tmp/settle.status)" -lt 300
