@@ -198,6 +198,7 @@
       }
       return false;
     }).catch(function () { return false; });
+  }
 
   function loadBoard() {
     if (!apiOn() || !window.TKB_API || !TKB_API.leaderboard) return Promise.resolve();
@@ -230,8 +231,6 @@
     });
     html += "</tbody></table></section>";
     return html;
-  }
-
   }
 
   function underlyingBySymbol(symbol) {
@@ -734,7 +733,9 @@
         return;
       }
       await refreshLive();
-      toast("已买入 " + p.underlying.name + " " + draft.tenor + "天" + sideLabel(draft.side) + "，行权价 " + T.formatPriceCoins(res.json.position.strike) + "，支付 " + formatCoins(res.json.quote.totalCents) + " 太空币");
+      var placed = (res.json.result && res.json.result.position) || res.json.position || res.json.preview || {};
+      var paid = (res.json.quote && (res.json.quote.totalCents || res.json.quote.total_cents)) || 0;
+      toast("已买入 " + p.underlying.name + " " + draft.tenor + "天" + sideLabel(draft.side) + "，行权价 " + T.formatPriceCoins(placed.strike) + "，支付 " + formatCoins(paid) + " 太空币");
       go("positions");
     } catch (err) {
       toast(err.message || "下单失败");
@@ -1224,9 +1225,9 @@
     authStep = { stage: "email" };
     openSheet(
       "登录统一账本",
-      "<p>用邮箱收取 6 位验证码。登录后，余额和持仓记在统一账本，换手机也能继续。</p><p>不登录也可以试用，但试用不会写入总账。</p>"
+      "<p>用邮箱登录。系统会发一封邮件，请点开其中的登录链接。如果邮件里有 6 位验证码，也可以在下一步直接输入。</p><p>登录后，余额和持仓记在统一账本，换手机也能继续。不登录也可以试用，但试用不会写入总账。</p>"
         + '<input id="auth-email" type="email" inputmode="email" autocomplete="email" placeholder="邮箱">',
-      "发送验证码",
+      "发送登录邮件",
       submitAuth
     );
     setTimeout(function () {
@@ -1248,10 +1249,10 @@
           return;
         }
         authStep = { stage: "code", email: started.json.email };
-        document.getElementById("sheet-title").textContent = "输入验证码";
-        document.getElementById("sheet-body").innerHTML = "<p>验证码已发到 " + esc(started.json.email) + "。</p>"
+        document.getElementById("sheet-title").textContent = "打开邮件或输入验证码";
+        document.getElementById("sheet-body").innerHTML = "<p>登录邮件已发到 " + esc(started.json.email) + "。请打开邮件并点击登录链接；如果有 6 位验证码，也可以在下面输入。</p>"
           + (started.json.code ? '<p class="muted">测试环境验证码：' + esc(started.json.code) + "</p>" : "")
-          + '<input id="auth-code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="6 位验证码">';
+          + '<input id="auth-code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="验证码（如有）">';
         document.getElementById("sheet-confirm").textContent = "登录";
         var codeInput = document.getElementById("auth-code");
         if (codeInput) codeInput.focus();
