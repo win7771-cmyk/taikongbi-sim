@@ -1,0 +1,16 @@
+# Used by the Supabase CLI when deploying this repo.
+# Project ref is passed at deploy time; do not put secrets here.
+
+project_id = "husewqguvmiojyhxhtti"
+
+[functions.place_order]
+verify_jwt = true
+
+[functions.me]
+verify_jwt = true
+
+[functions.admin_overview]
+verify_jwt = true
+
+[functions.settle_expired]
+verify_jwt = false
