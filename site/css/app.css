@@ -14,7 +14,8 @@
   --banner-text: #fff1df;
   --danger: #ffb4a8;
   --shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
-  --nav-h: calc(57px + env(safe-area-inset-bottom));
+  --nav-h: calc(57px + env(safe-area-inset-bottom, 0px));
+  --nav-pad: calc(var(--nav-h) + 16px);
   color-scheme: dark;
 }
 
@@ -61,7 +62,7 @@ button:active { transform: scale(0.98); }
   width: min(520px, 100%);
   margin: 0 auto;
   min-height: 100dvh;
-  padding-bottom: var(--nav-h);
+  padding-bottom: var(--nav-pad);
 }
 
 .banner {
@@ -372,7 +373,7 @@ input[type="text"] {
   box-shadow: var(--shadow);
 }
 
-main.has-dock { padding-bottom: 132px; }
+main.has-dock { padding-bottom: calc(var(--nav-pad) + 96px); }
 
 .order-dock {
   position: fixed;
@@ -633,7 +634,7 @@ h2.section { font-size: 15px; margin: 16px 0 8px; }
 .bill .row.loss span, .bill .row.loss b { color: var(--danger); font-size: 14px; }
 .payoff { margin: 8px 0 0; font-size: 14px; line-height: 1.55; }
 .dock-note { margin: 4px 0 0; font-size: 12px; color: var(--muted); text-align: center; }
-main.has-dock { padding-bottom: 150px; }
+main.has-dock { padding-bottom: calc(var(--nav-pad) + 110px); }
 .guide h3 { font-size: 15px; color: var(--gold-2); margin: 14px 0 6px; }
 .guide h3:first-child { margin-top: 0; }
 .stamp { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 8px 2px 0; font-size: 13px; color: #cfd8dc; }
@@ -742,3 +743,30 @@ main.has-dock { padding-bottom: 150px; }
 
 .admin-table td .mode-badge { margin-left: 6px; font-size: 11px; }
 
+.live-badge.closed {
+  background: rgba(154, 175, 186, 0.18);
+  color: var(--paper);
+}
+
+.loading-panel {
+  min-height: 30vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+#sheet-confirm:disabled,
+#submit-order:disabled,
+.auth-chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.board-more {
+  margin: 10px 0 0;
+  text-align: center;
+}

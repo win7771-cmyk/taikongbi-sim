@@ -155,6 +155,20 @@
     });
   }
 
+  function sessionMaybePending() {
+    if (!enabled()) return false;
+    try {
+      var href = String((typeof location !== "undefined" && location.href) || "");
+      if (/access_token=|refresh_token=|type=(signup|magiclink|email|recovery|invite)/.test(href)) return true;
+      if (getToken()) return true;
+      if (typeof localStorage !== "undefined") {
+        if (localStorage.getItem(TOKEN_KEY)) return true;
+        if (supabaseOn() && localStorage.getItem("taikongbi-sim-sb-v1")) return true;
+      }
+    } catch (err) { /* ignore */ }
+    return false;
+  }
+
   function restoreSession() {
     if (supabaseOn()) {
       return loadSupabase().then(function (sb) {
@@ -223,6 +237,7 @@
     setToken: setToken,
     clearToken: clearToken,
     restoreSession: restoreSession,
+    sessionMaybePending: sessionMaybePending,
     request: request,
     startOtp: startOtp,
     verifyOtp: verifyOtp,
