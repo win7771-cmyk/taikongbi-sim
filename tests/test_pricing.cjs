@@ -353,12 +353,36 @@ console.log("per 10,000 coins: premium " + (quote.premiumCents / 100).toFixed(2)
   a.strictEqual(at("2026-12-12T12:00:00Z").label, "休市");   // Saturday
   a.ok(at("2026-12-07T02:00:00Z").hours.indexOf("周一10:00–周六09:00") >= 0);
   // Summer: pause 20:00-21:00 EDT = 00:00-01:00 UTC
-  a.strictEqual(at("2027-07-06T00:30:00Z").label, "暂停");
-  a.ok(at("2027-07-06T00:30:00Z").hours.indexOf("夏令时") >= 0);
+  a.strictEqual(at("2027-07-13T00:30:00Z").label, "暂停");
+  a.ok(at("2027-07-13T00:30:00Z").hours.indexOf("夏令时") >= 0);
   // CN/HK unchanged
   a.strictEqual(T2.marketSession("CN", new Date("2026-12-07T04:00:00Z")).label, "午间休市");
   console.log("us 23/5 ok");
 })();
 
+
+(function () {
+  const T = require("../site/js/pricing.js");
+  const a = require("assert");
+  const at = (m, iso) => T.marketSession(m, new Date(iso));
+  a.strictEqual(at("CN", "2026-02-16T04:00:00Z").label, "休市 · 春节");
+  a.ok(at("CN", "2026-02-16T04:00:00Z").nextOpenLabel.indexOf("02-24 09:30") >= 0);
+  a.strictEqual(at("CN", "2026-10-01T02:00:00Z").label, "休市 · 国庆节");
+  a.strictEqual(at("HK", "2026-02-16T03:00:00Z").label, "交易中");
+  a.ok(at("HK", "2026-02-16T05:00:00Z").label.indexOf("半日收盘 · 农历新年前夕") === 0);
+  a.strictEqual(at("US", "2026-11-26T18:00:00Z").label, "休市 · 感恩节"); // 23/5 not yet on
+  a.ok(at("US", "2026-11-26T18:00:00Z").nextOpenLabel.indexOf("11-27 22:30") >= 0);
+  a.strictEqual(at("US", "2026-11-27T17:30:00Z").label, "交易中"); // 12:30 ET half day
+  a.ok(at("US", "2026-11-27T18:00:00Z").label.indexOf("半日收盘") === 0);
+  // After 23/5, Thanksgiving night opens the next day's session
+  a.strictEqual(at("US", "2027-11-25T18:00:00Z").label, "休市 · 感恩节");
+  a.ok(at("US", "2027-11-25T18:00:00Z").nextOpenLabel.indexOf("11-26 10:00") >= 0);
+  a.ok(at("US", "2027-11-26T02:00:00Z").open && at("US", "2027-11-26T02:00:00Z").label === "夜盘");
+  // Regular weekend next-open still works
+  a.ok(at("CN", "2026-12-05T04:00:00Z").label === "周末休市");
+  console.log("holidays ok");
+})();
+
 require("./test_live.cjs");
+
 

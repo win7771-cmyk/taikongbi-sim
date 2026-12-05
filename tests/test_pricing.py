@@ -204,6 +204,63 @@ class Us23x5Test(unittest.TestCase):
         self.assertTrue(market_math.us_refresh_due(self.utc("2026-12-09 23:00")))   # after switch: 盘后
 
 
+class HolidayTest(unittest.TestCase):
+    def utc(self, text):
+        from datetime import datetime, timezone
+
+        return datetime.strptime(text, "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+
+    def test_json_matches_js(self):
+        import json
+
+        data = json.loads((ROOT / "site" / "data" / "holidays.json").read_text(encoding="utf-8"))
+        js = (ROOT / "site" / "js" / "holidays.js").read_text(encoding="utf-8")
+        for market in ("CN", "HK", "US"):
+            for day in data[market]:
+                self.assertIn('"' + day + '"', js)
+        self.assertNotIn("2027-", json.dumps(data["CN"]))  # official 2027 A-share calendar not published
+        self.assertIn("2027-01-01", data["US"])
+        self.assertIn("2027-01-01", data["HK"])
+
+    def test_cn_spring_festival_and_national_day(self):
+        self.assertTrue(market_math.is_full_holiday("CN", "2026-02-16"))
+        info = market_math.session_info("CN", self.utc("2026-02-16 04:00"))
+        self.assertTrue(info["closed_for_day"])
+        self.assertFalse(info["in_session"])
+        self.assertFalse(market_math.session_info("CN", self.utc("2026-10-01 02:00"))["in_session"])
+        self.assertTrue(market_math.session_info("CN", self.utc("2026-10-08 01:35"))["in_session"])
+
+    def test_hk_half_day(self):
+        # 2026-02-16 03:00 UTC = 11:00 Hong Kong, morning session of LNY eve
+        self.assertTrue(market_math.session_info("HK", self.utc("2026-02-16 03:00"))["in_session"])
+        self.assertFalse(market_math.session_info("HK", self.utc("2026-02-16 05:00"))["in_session"])
+        self.assertTrue(market_math.session_info("HK", self.utc("2026-02-16 05:00"))["closed_for_day"])
+
+    def test_us_holiday_skips_refresh(self):
+        # Thanksgiving 2026, before 23/5
+        self.assertFalse(market_math.us_refresh_due(self.utc("2026-11-26 18:00")))
+        self.assertTrue(market_math.is_full_holiday("US", "2026-11-26"))
+        # Half day 12:30 ET still due; 13:30 ET not in session (grace may still apply)
+        self.assertTrue(market_math.session_info("US", self.utc("2026-11-27 17:30"))["in_session"])
+        self.assertFalse(market_math.session_info("US", self.utc("2026-11-27 18:30"))["in_session"])
+        # After 23/5, Thanksgiving night 21:00 ET starts the next day's session
+        self.assertFalse(market_math.us_extended_open(self.utc("2027-11-25 18:00")))
+        self.assertTrue(market_math.us_extended_open(self.utc("2027-11-26 02:00")))
+        self.assertFalse(market_math.us_refresh_due(self.utc("2027-11-25 18:00")))
+        self.assertTrue(market_math.us_refresh_due(self.utc("2027-11-26 02:00")))
+
+    def test_stale_check_skips_weekend_and_flags_open_us(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import check_stale
+
+        payload = {"updated_at": "2026-12-04T10:00:00Z", "market_updated_at": {"US": "2026-12-04T10:00:00Z", "CN": "2026-12-04T06:00:00Z", "HK": "2026-12-04T06:00:00Z"}}
+        weekend = self.utc("2026-12-05 04:00")
+        self.assertEqual(check_stale.staleness(payload, weekend), [])
+        open_us = self.utc("2026-12-09 16:00")  # 11:00 ET Wednesday, 23/5 盘中
+        problems = check_stale.staleness(payload, open_us)
+        self.assertTrue(any(p.startswith("US:") for p in problems), problems)
+
+
 class MergeMarketTest(unittest.TestCase):
     def test_newer_us_kept(self):
         sys.path.insert(0, str(ROOT / "scripts"))
@@ -240,6 +297,12 @@ class RepoContractTest(unittest.TestCase):
         self.assertIn("gh workflow run refresh-us-intraday.yml", intraday)
         self.assertIn("peaceiris/actions-gh-pages", intraday)
         self.assertIn("workflow_dispatch", intraday)
+        stale = (ROOT / ".github" / "workflows" / "check-stale-quotes.yml").read_text(encoding="utf-8")
+        self.assertIn("scripts/check_stale.py", stale)
+        self.assertIn("workflow_dispatch", stale)
+        html = (ROOT / "site" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("apple-touch-icon.png", html)
+        self.assertIn("manifest.webmanifest", html)
 
     def test_individual_stocks_only(self):
         import json
@@ -278,6 +341,13 @@ class RepoContractTest(unittest.TestCase):
             "site/coin.svg",
             "site/coin-mini.svg",
             "site/logo.svg",
+            "site/js/holidays.js",
+            "site/js/live.js",
+            "site/data/holidays.json",
+            "site/apple-touch-icon.png",
+            "site/icon-192.png",
+            "site/icon-512.png",
+            "site/manifest.webmanifest",
         ):
             self.assertTrue((ROOT / rel).is_file(), rel)
 

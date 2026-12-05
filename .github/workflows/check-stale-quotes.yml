@@ -1,0 +1,29 @@
+name: Check quote freshness
+
+# Low-frequency watchdog: only fails when a published snapshot is stale
+# *while that market is open* (holidays and weekends are skipped in code).
+# Hourly on weekdays plus the Saturday UTC tail of the US week. GitHub emails
+# the repository owner on a failed Actions run by default (Settings →
+# Notifications → Actions, if it has not been turned off).
+on:
+  schedule:
+    - cron: "20 * * * 1-5"
+    - cron: "20 0-1 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check published market.json
+        run: python scripts/check_stale.py
