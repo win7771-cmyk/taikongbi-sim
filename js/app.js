@@ -1,0 +1,1887 @@
+(function () {
+  var T = window.TKB;
+  var STORAGE_KEY = "taikongbi-sim-v1";
+  var MARKET_CACHE_KEY = "taikongbi-sim-market-v1";
+  var REF_CENTS = 1000000;
+
+  var state = null;
+  var market = null;
+  var marketError = "";
+  var marketFromCache = false;
+  var draft = { symbol: null, side: "call", tenor: 15, notional: "10000" };
+  var sheetHandler = null;
+  var busy = false;
+  var toastTimer = null;
+  var session = null;
+  var adminData = null;
+  var boardData = null;
+  var authStep = null;
+  var sessionPending = false;
+  var otpSentAt = 0;
+  var otpTick = null;
+  var authSending = false;
+  var OTP_COOLDOWN_MS = 60000;
+  var OTP_SENT_KEY = "taikongbi-otp-sent-at";
+
+  function apiOn() {
+    return !!(window.TKB_API && TKB_API.enabled());
+  }
+
+  function isLive() {
+    return !!(session && session.token && session.me);
+  }
+
+  function canOrder() {
+    return !sessionPending && !busy;
+  }
+
+  function marketOpenFor(u, marketId) {
+    var id = (u && u.market) || marketId;
+    if (!id || !T.marketSession) return true;
+    var s = T.marketSession(id, new Date());
+    return !!(s && s.open);
+  }
+
+  function closePriceDate(u) {
+    var raw = (u && (u.as_of || u.price_time)) || "";
+    if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(5, 7) + "-" + raw.slice(8, 10);
+    if (u && u.price_time) {
+      var d = new Date(u.price_time);
+      if (!Number.isNaN(d.getTime())) {
+        var bj = new Date(d.getTime() + 8 * 3600000);
+        var pad = function (n) { return String(n).padStart(2, "0"); };
+        return pad(bj.getUTCMonth() + 1) + "-" + pad(bj.getUTCDate());
+      }
+    }
+    return "";
+  }
+
+  function closePriceLabel(u) {
+    var md = closePriceDate(u);
+    return md ? "收盘价 " + md : "收盘价";
+  }
+
+  function otpCooldownLeft() {
+    var start = otpSentAt;
+    try {
+      var stored = Number(sessionStorage.getItem(OTP_SENT_KEY) || 0);
+      if (stored > start) start = stored;
+    } catch (err) { /* ignore */ }
+    if (!start) return 0;
+    var left = OTP_COOLDOWN_MS - (Date.now() - start);
+    return left > 0 ? left : 0;
+  }
+
+  function markOtpSent() {
+    otpSentAt = Date.now();
+    try { sessionStorage.setItem(OTP_SENT_KEY, String(otpSentAt)); } catch (err) { /* ignore */ }
+  }
+
+  function stopOtpTick() {
+    if (otpTick) { clearInterval(otpTick); otpTick = null; }
+  }
+
+  function syncAuthSendButton() {
+    var btn = document.getElementById("sheet-confirm");
+    if (!btn || !authStep || authStep.stage !== "email") return;
+    var left = otpCooldownLeft();
+    if (authSending) {
+      btn.disabled = true;
+      btn.textContent = "正在发送…";
+      return;
+    }
+    if (left > 0) {
+      btn.disabled = true;
+      btn.textContent = "请 " + Math.ceil(left / 1000) + " 秒后再发送";
+      if (!otpTick) otpTick = setInterval(syncAuthSendButton, 250);
+    } else {
+      stopOtpTick();
+      btn.disabled = false;
+      btn.textContent = "发送登录邮件";
+    }
+  }
+
+  function esc(value) {
+    return String(value == null ? "" : value).replace(/[&<>"']/g, function (ch) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
+    });
+  }
+
+  function formatCoins(cents) {
+    var n = Number(cents) / 100;
+    return n.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function formatPct(fraction) {
+    return (fraction * 100).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + "%";
+  }
+
+  function formatSigma(fraction) {
+    return (fraction * 100).toLocaleString("zh-CN", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + "%";
+  }
+
+  function formatNav(value) {
+    return value.toLocaleString("zh-CN", { minimumFractionDigits: 8, maximumFractionDigits: 8 });
+  }
+
+  var COIN_ICON = '<img class="tkb" src="coin-mini.svg?v=3" alt="太空币" width="16" height="16">';
+
+  /** Amount in 太空币 with the coin icon. cents are integer 1/100 coins. */
+  function coins(cents, signed) {
+    var text = signed ? signedCoins(cents) : formatCoins(cents);
+    return '<span class="amt">' + esc(text) + COIN_ICON + "</span>";
+  }
+
+  /** Share price shown 1:1 as 太空币, no ¥ / HK$ / $. */
+  function price(value) {
+    if (!(value > 0)) return "—";
+    return '<span class="amt">' + esc(T.formatPriceCoins(value)) + COIN_ICON + "</span>";
+  }
+
+  function formatShares(n) {
+    if (!Number.isFinite(n)) return "—";
+    return n.toLocaleString("zh-CN", { maximumFractionDigits: n >= 100 ? 0 : 2 });
+  }
+
+  function formatUpdated(iso) {
+    if (!iso) return "未知";
+    var d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso);
+    var bj = new Date(d.getTime() + 8 * 3600000);
+    var p = function (n) { return String(n).padStart(2, "0"); };
+    return bj.getUTCFullYear() + "-" + p(bj.getUTCMonth() + 1) + "-" + p(bj.getUTCDate())
+      + " " + p(bj.getUTCHours()) + ":" + p(bj.getUTCMinutes()) + " 北京时间";
+  }
+
+  function formatWhen(iso) {
+    var d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    var p = function (n) { return String(n).padStart(2, "0"); };
+    return p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+  }
+
+  function todayLocal() {
+    var dt = new Date();
+    var z = new Date(dt.getTime() - dt.getTimezoneOffset() * 60000);
+    return z.toISOString().slice(0, 10);
+  }
+
+  function sideLabel(side) {
+    return side === "call" ? "看涨" : "看跌";
+  }
+
+  function signedCoins(cents) {
+    var sign = cents > 0 ? "+" : cents < 0 ? "−" : "";
+    return sign + formatCoins(Math.abs(cents));
+  }
+
+  function pnlClass(cents) {
+    if (cents > 0) return "pnl-pos";
+    if (cents < 0) return "pnl-neg";
+    return "flat";
+  }
+
+  function toast(message) {
+    var el = document.getElementById("toast");
+    el.textContent = message;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.hidden = true; }, 3400);
+  }
+
+  function freshState(note) {
+    var s = T.createState();
+    s.events.unshift({
+      seq: s.event_seq++,
+      ts: new Date().toISOString(),
+      kind: "reset",
+      amount_cents: 0,
+      supply_cents: s.supply_cents,
+      note: note || "模拟开始 · 钱包 1,000,000 枚 · 流通 100,000,000 枚 · 储备 1,000,000 USDT",
+    });
+    return s;
+  }
+
+  function validState(s) {
+    return !!(
+      s &&
+      Number.isInteger(s.supply_cents) &&
+      Number.isInteger(s.client_cents) &&
+      Number.isInteger(s.system_cents) &&
+      Number.isInteger(s.escrow_cents) &&
+      Array.isArray(s.positions) &&
+      Array.isArray(s.events) &&
+      T.identityHolds(s)
+    );
+  }
+
+  function loadState() {
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return freshState();
+      var parsed = JSON.parse(raw);
+      if (!validState(parsed)) return freshState("存档无法校验，已回到起点");
+      return parsed;
+    } catch (err) {
+      return freshState();
+    }
+  }
+
+  function save() {
+    if (isLive()) return;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (err) {
+      toast("这台浏览器没能保存试用记录，刷新后可能会丢");
+    }
+  }
+
+  function applySession(token, bundle) {
+    session = { token: token, me: bundle };
+    adminData = null;
+    var account = bundle.account || {};
+    var me = bundle.me || {};
+    state = {
+      client_cents: Number(me.client_cents || account.balance_cents || 0),
+      escrow_cents: Number(me.escrow_cents || account.escrow_cents || 0),
+      minted_cents: Number(me.minted_cents || 0),
+      burned_cents: Number(me.burned_cents || 0),
+      supply_cents: bundle.totals ? Number(bundle.totals.circulating_cents || 0) : 0,
+      system_cents: 0,
+      positions: bundle.positions || [],
+      events: bundle.events || [],
+      next_id: 1,
+      event_seq: 1,
+    };
+  }
+
+  function clearSession() {
+    session = null;
+    adminData = null;
+    if (window.TKB_API) TKB_API.clearToken();
+    state = loadState();
+  }
+
+  function refreshLive() {
+    if (!apiOn() || !TKB_API.getToken()) return Promise.resolve(false);
+    return TKB_API.me().then(function (res) {
+      if (res.status === 200 && res.json && res.json.profile) {
+        applySession(TKB_API.getToken(), res.json);
+        return true;
+      }
+      if (res.status === 401) {
+        clearSession();
+      }
+      return false;
+    }).catch(function () { return false; });
+  }
+
+  function loadBoard() {
+    if (!apiOn() || !window.TKB_API || !TKB_API.leaderboard) return Promise.resolve();
+    return TKB_API.leaderboard().then(function (res) {
+      if (res.status === 200 && res.json) {
+        var list = res.json.leaderboard;
+        boardData = Array.isArray(list) ? list : [];
+      }
+    }).catch(function () { /* keep last board */ });
+  }
+
+  function renderBoard(opts) {
+    if (!apiOn()) return "";
+    var options = opts || {};
+    var limit = options.limit || 0;
+    var html = '<h2 class="section">比赛排行榜</h2><section class="card">';
+    html += '<p class="muted">按账户权益（可用余额 + 托管权利金）排序。机器人选手会标明「机器人」。真实邮箱只显示掩码。</p>';
+    if (boardData == null) {
+      html += '<p class="empty">排行榜加载中…</p></section>';
+      return html;
+    }
+    if (!boardData.length) {
+      html += '<p class="empty">还没有上榜的账户。登录后会进入统一账本的比赛。</p></section>';
+      return html;
+    }
+    var rows = limit ? boardData.slice(0, limit) : boardData;
+    html += '<table class="admin-table"><thead><tr><th>#</th><th>账户</th><th class="num">权益</th><th class="num">盈亏</th><th class="num">持仓</th></tr></thead><tbody>';
+    rows.forEach(function (r) {
+      var name = esc(r.display_name || "匿名");
+      if (r.is_bot) name += ' <span class="mode-badge">🤖 机器人</span>';
+      var pnl = Number(r.pnl_cents || 0);
+      var cls = pnl > 0 ? "up" : (pnl < 0 ? "down" : "");
+      var sign = pnl > 0 ? "+" : "";
+      html += "<tr><td>" + esc(r.place || r.rank) + "</td><td>" + name + "</td><td class=\"num\">"
+        + formatCoins(r.equity_cents) + "</td><td class=\"num " + cls + "\">"
+        + sign + formatCoins(pnl) + "</td><td class=\"num\">" + esc(r.open_positions) + "</td></tr>";
+    });
+    html += "</tbody></table>";
+    if (options.linkToDash) {
+      html += '<p class="board-more"><button type="button" class="ghost" data-action="goto" data-value="dash">查看全部排行榜</button></p>';
+    }
+    html += "</section>";
+    return html;
+  }
+
+  function underlyingBySymbol(symbol) {
+    if (!market || !market.underlyings) return null;
+    for (var i = 0; i < market.underlyings.length; i++) {
+      if (market.underlyings[i].symbol === symbol) return market.underlyings[i];
+    }
+    return null;
+  }
+
+  function parseNotional(text) {
+    var cleaned = String(text == null ? "" : text).replace(/,/g, "").trim();
+    if (!cleaned) return null;
+    var n = Number(cleaned);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    return Math.round(n * 100);
+  }
+
+  function changeInfo(price, prev) {
+    if (!(prev > 0) || !(price > 0)) return null;
+    var pct = (price - prev) / prev;
+    var cls = pct > 0 ? "up" : pct < 0 ? "down" : "flat";
+    var word = pct > 0 ? "涨" : pct < 0 ? "跌" : "平";
+    var sign = pct > 0 ? "+" : "";
+    return { cls: cls, text: word + " " + sign + (pct * 100).toFixed(2) + "%" };
+  }
+
+  // ---------- routing ----------
+  // #/ home · #/m/CN market · #/o/SYMBOL/side/tenor order · #/positions #/wallet #/dash #/guide
+  var route = { view: "home", market: null };
+  var MARKETS = [
+    { id: "CN", title: "A股", sub: "沪深个股" },
+    { id: "HK", title: "港股", sub: "香港个股" },
+    { id: "US", title: "美股", sub: "含中概股" },
+  ];
+  var homeQuery = "";
+  var moversDir = "up";
+  var bannerTimer = null;
+
+  function marketMeta(id) {
+    for (var i = 0; i < MARKETS.length; i++) if (MARKETS[i].id === id) return MARKETS[i];
+    return null;
+  }
+
+  function parseHash() {
+    var h = (location.hash || "").replace(/^#\/?/, "");
+    var parts = h.split("/").map(function (x) { return decodeURIComponent(x); });
+    if (parts[0] === "m" && marketMeta(parts[1])) return { view: "market", market: parts[1] };
+    if (parts[0] === "o" && parts[1]) {
+      return {
+        view: "order",
+        symbol: parts[1],
+        side: parts[2] === "put" ? "put" : parts[2] === "call" ? "call" : null,
+        tenor: parts[3] === "30" ? 30 : parts[3] === "15" ? 15 : null,
+      };
+    }
+    if (["positions", "wallet", "dash", "guide", "admin"].indexOf(parts[0]) !== -1) return { view: parts[0] };
+    return { view: "home" };
+  }
+
+  function go(hash) {
+    var target = "#/" + hash;
+    if (location.hash === target) {
+      applyRoute();
+    } else {
+      location.hash = target;
+    }
+  }
+
+  function applyRoute() {
+    var r = parseHash();
+    route = r;
+    if (r.view === "order") {
+      draft.symbol = r.symbol;
+      if (r.side) draft.side = r.side;
+      if (r.tenor) draft.tenor = r.tenor;
+    }
+    render();
+    window.scrollTo(0, 0);
+  }
+
+  function orderHash(symbol, side, tenor) {
+    return "o/" + encodeURIComponent(symbol) + "/" + (side || draft.side) + "/" + (tenor || draft.tenor);
+  }
+
+  function formatBjClock(iso, withSec) {
+    var d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    var bj = new Date(d.getTime() + 8 * 3600000);
+    var p = function (n) { return String(n).padStart(2, "0"); };
+    var out = p(bj.getUTCMonth() + 1) + "-" + p(bj.getUTCDate()) + " " + p(bj.getUTCHours()) + ":" + p(bj.getUTCMinutes());
+    if (withSec) out += ":" + p(bj.getUTCSeconds());
+    return out;
+  }
+
+  function shortOrderNo(p) {
+    var id = String((p && p.id) || "");
+    if (!id) return "—";
+    if (/^\d+$/.test(id)) return "#" + id;
+    var compact = id.replace(/-/g, "");
+    return "#" + compact.slice(-6).toUpperCase();
+  }
+
+  function positionOpenedLabel(p) {
+    if (p && p.opened_at) {
+      var clock = formatBjClock(p.opened_at);
+      if (clock) return clock;
+    }
+    return (p && p.opened_on) || "";
+  }
+
+  function waitForPaint() {
+    return new Promise(function (resolve) {
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(function () {
+          requestAnimationFrame(function () { setTimeout(resolve, 80); });
+        });
+      } else {
+        setTimeout(resolve, 80);
+      }
+    });
+  }
+
+  function liveBadge(u, marketId) {
+    if (!marketOpenFor(u, marketId)) {
+      return '<span class="live-badge closed">' + esc(closePriceLabel(u || (marketId && market && market.underlyings ? market.underlyings.filter(function (x) { return x.market === marketId; })[0] : null))) + "</span>";
+    }
+    var delayed = (u && u.live_delayed) || marketId === "HK";
+    if (u && u.live) {
+      return delayed
+        ? '<span class="live-badge delayed">延时</span>'
+        : '<span class="live-badge">实时</span>';
+    }
+    return "";
+  }
+
+  function priceStamp(u) {
+    if (!marketOpenFor(u)) {
+      return '<span class="live-badge closed">' + esc(closePriceLabel(u)) + "</span>";
+    }
+    var badge = liveBadge(u);
+    if (u.price_kind === "live" && u.price_time) {
+      var label = u.live_delayed ? "延时价" : "实时价";
+      return badge + " " + label + " " + formatBjClock(u.price_time, true) + " 北京时间";
+    }
+    if (u.price_time) return "快照 " + formatBjClock(u.price_time) + " 北京时间";
+    return "收盘价 " + esc(u.as_of || "");
+  }
+
+  function marketStamp(list, id) {
+    var upd = market.market_updated_at && market.market_updated_at[id] ? market.market_updated_at[id] : market.updated_at;
+    var sample = list && list[0];
+    if (!marketOpenFor(sample, id)) {
+      return '<span class="live-badge closed">' + esc(closePriceLabel(sample)) + "</span>"
+        + (upd ? " · 数据更新 " + formatBjClock(upd) + " 北京时间" : "");
+    }
+    var live = list.filter(function (u) { return u.price_kind === "live" && u.price_time; });
+    if (live.length) {
+      var latest = live.map(function (u) { return u.price_time; }).sort().pop();
+      var delayed = live.some(function (u) { return u.live_delayed; }) || id === "HK";
+      var badge = delayed ? '<span class="live-badge delayed">延时</span>' : '<span class="live-badge">实时</span>';
+      return badge + " " + formatBjClock(latest, true) + " 北京时间";
+    }
+    return "收盘价 " + esc(sample ? sample.as_of : "") + " · 数据更新 " + formatBjClock(upd) + " 北京时间";
+  }
+
+  function changeBadge(u) {
+    var chg = changeInfo(u.price, u.prev_close);
+    if (!chg) return '<span class="change flat">—</span>';
+    return '<span class="change ' + chg.cls + '">' + esc(chg.text) + "</span>";
+  }
+
+  function sessionChip(id) {
+    var s = T.marketSession(id, new Date());
+    if (!s) return "";
+    return '<span class="status ' + (s.open ? "status-open" : "status-closed") + '"><i></i>' + esc(s.label) + "</span>"
+      + (s.nextOpenLabel ? '<small class="next-open">' + esc(s.nextOpenLabel) + "</small>" : "");
+  }
+
+  function feedNotice(marketId) {
+    if (!market) return "";
+    var openId = marketId;
+    if (!openId) {
+      var found = MARKETS.find(function (m) { var s = T.marketSession(m.id, new Date()); return s && s.open; });
+      openId = found && found.id;
+    }
+    if (!openId) return "";
+    var sess = T.marketSession(openId, new Date());
+    if (!sess || !sess.open) return "";
+    var liveOk = market.underlyings && market.underlyings.some(function (u) { return u.market === openId && u.live && !liveCtl.fails; });
+    if (liveOk) return "";
+    var failed = liveCtl.fails >= 3;
+    var stamp = market.market_updated_at && market.market_updated_at[openId] ? market.market_updated_at[openId] : market.updated_at;
+    var ageMin = stamp ? (Date.now() - new Date(stamp).getTime()) / 60000 : Infinity;
+    var staleLimit = openId === "US" ? 40 : 360;
+    if (!failed && !(ageMin > staleLimit)) return "";
+    var when = stamp ? formatBjClock(stamp, true) : "未知时间";
+    var why = failed ? "实时行情暂时连不上" : "实时行情未更新";
+    return '<p class="feed-note" role="status">' + why + "，正在用 " + esc(when) + " 的快照。</p>";
+  }
+
+  // ---------- home ----------
+  function bannerSlides() {
+    var updated = market ? formatUpdated(market.updated_at) : "加载中";
+    var notice = market && market.notice ? market.notice : "股价 1:1 记为太空币，不换汇 · 行情更新 " + updated;
+    return [
+      { cls: "s1", title: "太空币期权模拟盘", text: "虚拟币，不涉及真钱。45 只 A股 / 港股 / 美股个股的平值期权。" },
+      { cls: "s2", title: "一句话玩法", text: "选股票 → 选看涨/看跌和 15/30 天 → 输入名义本金 → 支付。最多亏掉支付的钱。" },
+      { cls: "s3", title: "公告", text: notice },
+    ];
+  }
+
+  function renderBanner() {
+    var slides = bannerSlides();
+    var html = '<section class="carousel" aria-label="介绍"><div class="slides" id="slides">';
+    slides.forEach(function (s, i) {
+      html += '<div class="slide ' + s.cls + '" data-i="' + i + '"><div class="slide-t">' + esc(s.title) + '</div><div class="slide-x">' + esc(s.text) + "</div></div>";
+    });
+    html += '</div><div class="dots" id="dots">';
+    slides.forEach(function (s, i) {
+      html += '<button type="button" class="dot' + (i === 0 ? " on" : "") + '" data-action="slide" data-value="' + i + '" aria-label="第 ' + (i + 1) + ' 张"></button>';
+    });
+    html += "</div></section>";
+    return html;
+  }
+
+  function startBanner() {
+    clearInterval(bannerTimer);
+    var el = document.getElementById("slides");
+    if (!el) return;
+    el.addEventListener("scroll", function () {
+      var i = Math.round(el.scrollLeft / Math.max(el.clientWidth, 1));
+      document.querySelectorAll("#dots .dot").forEach(function (d, k) { d.classList.toggle("on", k === i); });
+    }, { passive: true });
+    bannerTimer = setInterval(function () {
+      var box = document.getElementById("slides");
+      if (!box || document.hidden) return;
+      var n = box.children.length;
+      var i = Math.round(box.scrollLeft / Math.max(box.clientWidth, 1));
+      box.scrollTo({ left: ((i + 1) % n) * box.clientWidth, behavior: "smooth" });
+    }, 4500);
+  }
+
+  function renderSearchBox() {
+    return '<div class="search-wrap home-search"><input id="home-search" class="stock-search" type="search" enterkeyhint="search"'
+      + ' autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"'
+      + ' placeholder="搜全部 45 只：茅台 / 700 / PDD" value="' + esc(homeQuery) + '" aria-label="搜索股票">'
+      + (homeQuery ? '<button type="button" class="search-clear" data-action="clear-search" aria-label="清空">×</button>' : "")
+      + "</div>";
+  }
+
+  function stockRow(u, extra) {
+    return '<button type="button" class="stock-row" data-action="open-order" data-value="' + esc(u.symbol) + '" data-symbol="' + esc(u.symbol) + '">'
+      + '<span class="sr-name"><b>' + esc(u.name) + '</b><small>' + esc(u.symbol) + " · " + esc((marketMeta(u.market) || {}).title || "") + (u.group === "ADR" ? " 中概股" : "") + "</small></span>"
+      + '<span class="sr-px"><span class="price">' + price(u.price) + "</span>" + changeBadge(u) + "</span>"
+      + (extra || "")
+      + "</button>";
+  }
+
+  function renderSearchResults() {
+    var items = T.filterUnderlyings(market.underlyings, homeQuery, "ALL");
+    if (!items.length) {
+      return '<section class="card empty">没有找到「' + esc(homeQuery) + "」。试试名称里的一个字、代码里的几位数字，或英文名。</section>";
+    }
+    var html = '<div class="list-head">找到 ' + items.length + " 只 · 点一下直接下单</div><div class=\"rows\">";
+    items.forEach(function (u) { html += stockRow(u); });
+    return html + "</div>";
+  }
+
+  function openPnl() {
+    var total = 0;
+    var count = 0;
+    var priced = 0;
+    var today = todayLocal();
+    state.positions.forEach(function (p) {
+      if (p.status !== "open") return;
+      count += 1;
+      var u = underlyingBySymbol(p.symbol);
+      if (!u || !(u.price > 0)) return;
+      var sigma = u.sigma > 0 ? u.sigma : p.sigma;
+      total += T.markCents(p, u.price, sigma, today) - p.premium_cents;
+      priced += 1;
+    });
+    return { count: count, pnl: total, priced: priced };
+  }
+
+  function renderWalletSummary() {
+    var o = openPnl();
+    return '<button type="button" class="summary" data-action="goto" data-value="positions">'
+      + '<span><small>可用余额</small><b>' + coins(state.client_cents) + "</b></span>"
+      + '<span><small>持仓 ' + o.count + " 笔 · 浮动盈亏</small><b class=\"" + pnlClass(o.pnl) + '">'
+      + (o.count ? coins(o.pnl, true) : "—") + "</b></span>"
+      + '<span class="chev">›</span></button>';
+  }
+
+  function renderMovers(list, n, title) {
+    var up = T.topMovers(list, n, "up");
+    var down = T.topMovers(list, n, "down");
+    var rows = moversDir === "up" ? up : down;
+    var html = '<section class="movers"><div class="movers-head"><h2>' + esc(title) + "</h2>"
+      + '<div class="seg2"><button type="button" class="' + (moversDir === "up" ? "on up" : "") + '" data-action="movers" data-value="up">涨幅榜</button>'
+      + '<button type="button" class="' + (moversDir === "down" ? "on down" : "") + '" data-action="movers" data-value="down">跌幅榜</button></div></div>';
+    if (!rows.length) {
+      html += '<p class="muted">暂时没有' + (moversDir === "up" ? "上涨" : "下跌") + "的股票。</p>";
+    } else {
+      html += '<div class="rows">';
+      rows.forEach(function (u, i) { html += stockRow(u, '<span class="rank">' + (i + 1) + "</span>"); });
+      html += "</div>";
+    }
+    var notes = [];
+    var seen = {};
+    (list || []).forEach(function (u) {
+      if (!u || !u.market || seen[u.market]) return;
+      seen[u.market] = true;
+      var title = (marketMeta(u.market) && marketMeta(u.market).title) || u.market;
+      if (marketOpenFor(u, u.market)) notes.push(title + "盘中按最新价对比昨日收盘");
+      else notes.push(title + " " + closePriceLabel(u) + "，对比前一交易日收盘");
+    });
+    html += '<p class="muted hint">' + esc(notes.length ? notes.join("；") + "。点一下直接下单。" : "点一下直接下单。") + "</p></section>";
+    return html;
+  }
+
+  function renderHome() {
+    var html = renderBanner();
+    html += renderSearchBox();
+    if (!market) {
+      return html + '<section class="panel"><p>' + esc(marketError || "正在加载行情…") + "</p>"
+        + '<button type="button" class="ghost" data-action="reload-market">重试</button></section>';
+    }
+    html += '<div id="home-results"' + (homeQuery ? "" : " hidden") + ">" + (homeQuery ? renderSearchResults() : "") + "</div>";
+    html += '<div id="home-body"' + (homeQuery ? " hidden" : "") + ">";
+    html += '<div class="entries">';
+    MARKETS.forEach(function (m) {
+      var n = market.underlyings.filter(function (u) { return u.market === m.id; }).length;
+      html += '<button type="button" class="entry" data-action="goto-market" data-value="' + m.id + '">'
+        + '<span class="entry-t">' + m.title + "</span>"
+        + '<span class="entry-s">' + m.sub + "</span>"
+        + '<span class="entry-s">' + n + " 只</span>"
+        + sessionChip(m.id) + "</button>";
+    });
+    html += "</div>";
+    html += feedNotice() + renderWalletSummary();
+    html += renderMovers(market.underlyings, 5, "今日热门");
+    html += renderBoard({ limit: 10, linkToDash: true });
+    html += '<p class="oneliner">权利金 ≈ 名义 × 0.4 × 波动率 × √(天数/365) × 1.08，手续费 0.2%，到期按收盘价结算。'
+      + '<button type="button" class="link" data-action="goto" data-value="guide">玩法说明 ›</button></p>';
+    if (marketError) html += '<p class="err">' + esc(marketError) + "</p>";
+    html += "</div>";
+    return html;
+  }
+
+  function refreshHomeSearch() {
+    var res = document.getElementById("home-results");
+    var body = document.getElementById("home-body");
+    if (!res || !body || !market) return;
+    res.hidden = !homeQuery;
+    body.hidden = !!homeQuery;
+    res.innerHTML = homeQuery ? renderSearchResults() : "";
+    var wrap = document.querySelector(".home-search");
+    var clear = wrap && wrap.querySelector(".search-clear");
+    if (wrap && homeQuery && !clear) {
+      wrap.insertAdjacentHTML("beforeend", '<button type="button" class="search-clear" data-action="clear-search" aria-label="清空">×</button>');
+    } else if (clear && !homeQuery) {
+      clear.remove();
+    }
+  }
+
+  // ---------- market page ----------
+  function optionGrid(u) {
+    if (!(u.sigma > 0)) return '<p class="muted">暂无波动率，不能报价。</p>';
+    var html = '<div class="optgrid">';
+    [15, 30].forEach(function (days) {
+      ["call", "put"].forEach(function (side) {
+        var rate = T.premiumRate(u.sigma, days);
+        html += '<button type="button" class="opt ' + side + '" data-action="pick-option" data-value="'
+          + esc(u.symbol) + "|" + side + "|" + days + '">'
+          + '<span class="opt-k">' + days + "天" + sideLabel(side) + "</span>"
+          + '<span class="opt-pct">' + formatPct(rate) + "</span>"
+          + '<span class="opt-sub">每1万 ' + esc(formatCoins(Math.round(rate * REF_CENTS))) + "</span>"
+          + "</button>";
+      });
+    });
+    return html + "</div>";
+  }
+
+  function stockCard(u) {
+    return '<article class="card stock-card" data-symbol="' + esc(u.symbol) + '">'
+      + '<div class="card-head"><div><div class="name">' + esc(u.name) + '</div><div class="symbol">' + esc(u.symbol)
+      + (u.group === "ADR" ? " · 中概股" : "") + "</div></div>"
+      + '<div class="px"><div class="price">' + price(u.price) + "</div>" + changeBadge(u) + "</div></div>"
+      + optionGrid(u)
+      + '<p class="muted hint">权利金占名义本金的比例 · 手续费另收 0.2% · 波动率 ' + formatSigma(u.sigma) + " " + esc(u.sigma_label || "")
+      + (u.stale ? " · 沿用上次数据" : "") + ' · <span class="live-stamp">' + priceStamp(u) + "</span></p>"
+      + "</article>";
+  }
+
+  function renderMarketPage() {
+    var m = marketMeta(route.market);
+    if (!market) return '<section class="panel"><p>' + esc(marketError || "正在加载行情…") + "</p></section>";
+    var list = market.underlyings.filter(function (u) { return u.market === m.id; });
+    var s = T.marketSession(m.id, new Date());
+    var html = '<div class="pagebar"><button type="button" class="back" data-action="goto" data-value="">‹ 首页</button><h1>' + m.title + " · " + m.sub + "</h1></div>";
+    html += '<section class="hours"><div><small>交易时间（北京时间）</small><b>' + esc(s.hours) + "</b></div>"
+      + '<div class="hours-status"><span class="status ' + (s.open ? "status-open" : "status-closed") + '"><i></i>' + esc(m.title + s.label) + "</span>"
+      + (s.nextOpenLabel ? '<small class="next-open">' + esc(s.nextOpenLabel) + "</small>" : "") + "</div></section>";
+    html += '<div class="stamp"><span id="market-stamp">' + marketStamp(list, m.id) + '</span><button type="button" class="link" data-action="reload-market">刷新</button></div>';
+    html += feedNotice(m.id);
+    html += '<p class="muted hint">节假日已计入上方状态。模拟盘任何时间都能下单，行权价 = 下单时的最新价'
+      + (m.id === "HK" ? "（港股免费行情大约晚 15 分钟）" : "（页面打开时约每 4 秒更新）") + "。</p>";
+    html += renderMovers(list, 3, m.title + "涨跌榜");
+    if (m.id === "US") {
+      var us = list.filter(function (u) { return u.group !== "ADR"; });
+      var adr = list.filter(function (u) { return u.group === "ADR"; });
+      html += '<h2 class="group-title">美股 <span class="group-n">' + us.length + "</span></h2>";
+      us.forEach(function (u) { html += stockCard(u); });
+      html += '<h2 class="group-title">中概股 <span class="group-n">' + adr.length + "</span></h2>";
+      adr.forEach(function (u) { html += stockCard(u); });
+    } else {
+      html += '<h2 class="group-title">全部' + m.title + ' <span class="group-n">' + list.length + "</span></h2>";
+      list.forEach(function (u) { html += stockCard(u); });
+    }
+    html += '<p class="muted hint">点任意一格（如「15天看涨」）直接进入下单。</p>';
+    return html;
+  }
+
+  // ---------- order ----------
+  function orderPreview() {
+    var u = underlyingBySymbol(draft.symbol);
+    var cents = parseNotional(draft.notional);
+    if (!u) return { error: "找不到这只股票" };
+    if (!(u.price > 0) || !(u.sigma > 0)) return { error: "这只股票暂时没有价格或波动率", underlying: u };
+    if (cents == null) return { error: "请输入名义本金（太空币）", underlying: u };
+    if (cents < T.MIN_NOTIONAL_CENTS) return { error: "名义本金至少 100 太空币", underlying: u };
+    var q = T.quoteCents(u.sigma, Number(draft.tenor), cents);
+    var error = "";
+    if (q.totalCents > state.client_cents) {
+      error = "余额不足：需要 " + formatCoins(q.totalCents) + "，可用 " + formatCoins(state.client_cents);
+    }
+    return {
+      error: error,
+      quote: q,
+      underlying: u,
+      notionalCents: cents,
+      expiry: T.addDays(todayLocal(), Number(draft.tenor)),
+      be: T.breakEven(draft.side, u.price, cents, q.totalCents),
+    };
+  }
+
+  function renderOrder() {
+    if (!market) return '<section class="panel"><p>' + esc(marketError || "行情还没加载，暂时不能下单。") + "</p></section>";
+    var u = underlyingBySymbol(draft.symbol);
+    var back = u ? "m/" + u.market : "";
+    var html = '<div class="pagebar"><button type="button" class="back" data-action="back" data-value="' + esc(back) + '">‹ 返回</button><h1>下单</h1></div>';
+    if (!u) return html + '<section class="card empty">找不到这只股票。<div class="card-actions"><button type="button" class="primary" data-action="goto" data-value="">回首页</button></div></section>';
+    html += '<section class="card order-stock" data-symbol="' + esc(u.symbol) + '"><div class="card-head"><div><div class="name">' + esc(u.name) + '</div><div class="symbol">'
+      + esc(u.symbol) + " · " + esc(marketMeta(u.market).title) + "</div></div>"
+      + '<div class="px"><div class="price">' + price(u.price) + "</div>" + changeBadge(u) + "</div></div>"
+      + '<p class="muted hint">行权价 = 最新价 <span class="strike-px">' + esc(T.formatPriceCoins(u.price)) + '</span>（平值）· <span class="live-stamp">' + priceStamp(u) + "</span> · 波动率 " + formatSigma(u.sigma) + " " + esc(u.sigma_label || "") + "</p></section>";
+    html += '<div class="step">① 选期权</div><div class="optgrid order-grid">';
+    [15, 30].forEach(function (days) {
+      ["call", "put"].forEach(function (side) {
+        var on = draft.side === side && Number(draft.tenor) === days;
+        var rate = T.premiumRate(u.sigma, days);
+        html += '<button type="button" class="opt ' + side + (on ? " on" : "") + '" aria-pressed="' + on + '" data-action="set-option" data-value="' + side + "|" + days + '">'
+          + '<span class="opt-k">' + days + "天" + sideLabel(side) + "</span>"
+          + '<span class="opt-pct">' + formatPct(rate) + "</span>"
+          + '<span class="opt-sub">' + (side === "call" ? "看它涨" : "看它跌") + "</span></button>";
+      });
+    });
+    html += "</div>";
+    html += '<div class="step">② 名义本金（太空币）</div>'
+      + '<input id="notional" type="text" inputmode="decimal" autocomplete="off" value="' + esc(draft.notional) + '" aria-label="名义本金">'
+      + '<div class="quick">'
+      + [["10000", "1万"], ["50000", "5万"], ["100000", "10万"]].map(function (q) {
+        var on = String(parseNotional(draft.notional)) === String(Number(q[0]) * 100);
+        return '<button type="button" class="' + (on ? "on" : "") + '" data-action="notional" data-value="' + q[0] + '">' + q[1] + "</button>";
+      }).join("")
+      + "</div>";
+    html += '<div class="step">③ 费用明细</div><section class="bill" id="bill"></section>';
+    html += '<div class="order-dock"><button type="button" class="primary submit" id="submit-order" data-action="submit-order">支付</button>'
+      + '<p class="dock-note" id="dock-note"></p></div>';
+    return html;
+  }
+
+  function fillBill() {
+    var bill = document.getElementById("bill");
+    var button = document.getElementById("submit-order");
+    var note = document.getElementById("dock-note");
+    if (!bill || !button) return;
+    var p = orderPreview();
+    if (!p.quote) {
+      bill.innerHTML = '<p class="err">' + esc(p.error) + "</p>";
+      button.disabled = true;
+      button.textContent = sessionPending ? "正在登录…" : "支付";
+      note.innerHTML = "";
+      return;
+    }
+    var q = p.quote;
+    var u = p.underlying;
+    var call = draft.side === "call";
+    var bePct = formatPct(p.be.pct);
+    bill.innerHTML = ""
+      + '<div class="bill-title">' + esc(u.name) + " · " + draft.tenor + "天" + sideLabel(draft.side) + " · 到期 " + esc(p.expiry) + "</div>"
+      + '<div class="row"><span>名义本金</span><b id="bill-notional">' + coins(p.notionalCents) + "</b></div>"
+      + '<div class="row"><span>权利金（' + formatPct(q.rate) + '）</span><b id="bill-premium">' + coins(q.premiumCents) + "</b></div>"
+      + '<div class="row"><span>手续费 0.2%</span><b id="bill-fee">' + coins(q.feeCents) + "</b></div>"
+      + '<div class="row total"><span>合计支付</span><b id="bill-total">' + coins(q.totalCents) + "</b></div>"
+      + '<div class="row loss"><span>最大亏损</span><b id="bill-maxloss">' + coins(q.totalCents) + "</b></div>"
+      + '<p class="payoff" id="bill-payoff">' + (call
+        ? "到期涨超过 <b>" + bePct + "</b>（股价高于 " + esc(T.formatPriceCoins(p.be.price)) + "）才开始赚；之后每多涨 1%，多赚 " + coins(Math.round(p.notionalCents / 100)) + "。"
+        : "到期跌超过 <b>" + bePct + "</b>（股价低于 " + esc(T.formatPriceCoins(p.be.price)) + "）才开始赚；之后每多跌 1%，多赚 " + coins(Math.round(p.notionalCents / 100)) + "。")
+      + (call ? "没涨或下跌" : "没跌或上涨") + "，最多亏掉合计支付。</p>"
+      + (p.error ? '<p class="err">' + esc(p.error) + "</p>" : "");
+    if (sessionPending) {
+      button.disabled = true;
+      button.textContent = "正在登录…";
+    } else if (busy) {
+      button.disabled = true;
+    } else {
+      button.disabled = !!p.error;
+      button.innerHTML = "支付 " + coins(q.totalCents) + " 买入";
+    }
+    note.innerHTML = "权利金 " + coins(q.premiumCents) + " + 手续费 " + coins(q.feeCents) + " · 最多亏这么多";
+  }
+
+  function pricesDiffer(a, b) {
+    if (!(a > 0) || !(b > 0)) return a !== b;
+    return Math.abs(a - b) / Math.max(a, b) > 1e-6 && Math.abs(a - b) >= 5e-5;
+  }
+
+  async function livePlace(p) {
+    var btn = document.getElementById("submit-order");
+    if (btn) { btn.disabled = true; btn.textContent = "正在下单…"; }
+    var res = await TKB_API.place({
+      symbol: p.underlying.symbol,
+      side: draft.side,
+      tenor: Number(draft.tenor),
+      notional_cents: p.notionalCents,
+      expected_price: p.underlying.price,
+    });
+    if (res.status === 409 && res.json.code === "PRICE_CHANGED") {
+      var fresh = underlyingBySymbol(draft.symbol);
+      if (fresh && res.json.price > 0) {
+        fresh.price = res.json.price;
+      }
+      patchVisibleQuotes();
+      toast("价格已更新为 " + T.formatPriceCoins(res.json.price) + "，请看一眼费用再支付");
+      return;
+    }
+    if (res.status !== 200 || !res.json.ok) {
+      toast((res.json && res.json.error) || "下单失败");
+      return;
+    }
+    await refreshLive();
+    await loadBoard();
+    adminData = null;
+    var placed = (res.json.result && res.json.result.position) || res.json.position || res.json.preview || {};
+    var paid = (res.json.quote && (res.json.quote.totalCents || res.json.quote.total_cents)) || 0;
+    toast("已买入 " + p.underlying.name + " " + draft.tenor + "天" + sideLabel(draft.side) + "，行权价 " + T.formatPriceCoins(placed.strike) + "，支付 " + formatCoins(paid) + " 太空币");
+    go("positions");
+  }
+
+  async function placeOrder() {
+    if (!canOrder()) {
+      if (sessionPending) toast("正在登录，请稍候再下单");
+      return;
+    }
+    busy = true;
+    var btn = document.getElementById("submit-order");
+    if (btn) btn.disabled = true;
+    try {
+      var cur = underlyingBySymbol(draft.symbol);
+      var shown = cur && cur.price;
+      if (cur && window.TKB_LIVE) {
+        if (btn) btn.textContent = "正在取最新价…";
+        try {
+          var ticks = await TKB_LIVE.fetchQuotes([cur]);
+          applyTicks(ticks);
+        } catch (ignore) { /* keep the last tick or the snapshot */ }
+        var fresh = underlyingBySymbol(draft.symbol);
+        if (fresh && shown && pricesDiffer(fresh.price, shown)) {
+          patchVisibleQuotes();
+          toast("价格已更新为 " + T.formatPriceCoins(fresh.price) + "，请看一眼费用再支付");
+          return;
+        }
+      }
+      var p = orderPreview();
+      if (!p.quote || p.error) {
+        toast(p.error || "现在不能下单");
+        return;
+      }
+      if (isLive()) {
+        await livePlace(p);
+        return;
+      }
+      if (btn) { btn.disabled = true; btn.textContent = "正在下单…"; }
+      await waitForPaint();
+      var result = T.openPosition(state, {
+        symbol: p.underlying.symbol,
+        name: p.underlying.name,
+        side: draft.side,
+        tenor: Number(draft.tenor),
+        notional_cents: p.notionalCents,
+        strike: p.underlying.price,
+        sigma: p.underlying.sigma,
+        sigma_source: p.underlying.sigma_source,
+      }, new Date().toISOString(), todayLocal());
+      if (!result.ok) {
+        toast(result.error);
+        return;
+      }
+      save();
+      toast("已买入 " + p.underlying.name + " " + draft.tenor + "天" + sideLabel(draft.side) + "，行权价 " + T.formatPriceCoins(p.underlying.price) + "，支付 " + formatCoins(result.quote.totalCents) + " 太空币");
+      go("positions");
+    } catch (err) {
+      toast(err.message || "下单失败");
+    } finally {
+      busy = false;
+      fillBill();
+    }
+  }
+
+  // ---------- guide ----------
+  function renderGuide() {
+    return '<div class="pagebar"><h1>玩法说明</h1></div>'
+      + '<section class="panel guide">'
+      + "<h3>买的是什么</h3><p>平值欧式期权：行权价 = 下单时的最新价。只做 15 天和 30 天，到期按收盘价现金结算。系统是唯一对手方，不对冲。</p>"
+      + "<h3>价格怎么算</h3><p class=\"formula\">权利金比例 = 0.4 × 波动率 × √(天数/365) × 1.08</p>"
+      + "<p>波动率是年化波动率：美股和中概股用期权链的平值隐含波动率，A股和港股用 90 个交易日已实现波动率。1.08 是 8% 保证金。看涨和看跌价格相同。</p>"
+      + "<p>例：波动率 = 24%、15 天 → 权利金 2.10%。名义 10,000 → 权利金 210.18，手续费 20.00，合计支付 230.18。</p>"
+      + "<h3>手续费</h3><p>名义本金的 0.2%，下单时立即销毁，不退。</p>"
+      + "<h3>到期赚多少</h3><p>看涨赔付 = 名义 × max(结算价 / 行权价 − 1, 0)；看跌赔付 = 名义 × max(1 − 结算价 / 行权价, 0)。最大亏损就是合计支付（权利金 + 手续费）。</p>"
+      + "<h3>增发和销毁</h3><p>你净赚（赔付 − 权利金 &gt; 0），系统增发同样数量的太空币给你；你净亏，就把亏掉的销毁。手续费始终另外销毁。</p>"
+      + "<h3>太空币计价</h3><p>股价 1:1 记为太空币，不换汇：茅台 1000 元 = 1000 太空币，腾讯 700 港元 = 700 太空币，英伟达 500 美元 = 500 太空币。</p>"
+      + "<h3>交易时间（北京时间）</h3><p>A股 9:30–11:30、13:00–15:00；港股 9:30–12:00、13:00–16:00；美股 21:30–次日04:00（夏令时）/ 22:30–次日05:00（冬令时）。周末休市。已按上交所、港交所、纽交所公布的 2026–2027 年休市和半日市安排显示（A股 2027 年官方日历尚未发布）。</p>"
+      + "<h3>行情</h3><p>页面打开时，浏览器直接向腾讯行情约每 4 秒取一次最新价（只更新价格和涨跌幅；波动率仍用快照）。港股免费行情大约晚 15 分钟。取不到时退回快照。"
+      + " 快照更新 " + esc(market ? formatUpdated(market.updated_at) : "—") + (marketFromCache ? " · 本机缓存" : "")
+      + '。</p><button type="button" class="ghost" data-action="reload-market">刷新快照</button>'
+      + (isLive()
+        ? "<h3>账户</h3><p>登录后，余额和持仓记在统一账本。到期由系统自动结算。本机试用不会写进总账。</p>"
+        : "<h3>测试</h3><p>试用模式下，持仓里的「模拟快进」可以不等到期，假设股价涨跌 0 / ±5% / ±10% 立刻结算，看增发和销毁怎么走。登录后的真实仓位不会出现这个按钮。</p>")
+      + '<p class="muted">模拟游戏，虚拟币，不涉及真钱。'
+      + (isLive() ? "你现在用的是登录账户。" : "试用存档只保存在这台手机的浏览器里。")
+      + "</p>"
+      + "</section>";
+  }
+
+  function renderOpenPosition(p) {
+    var u = underlyingBySymbol(p.symbol);
+    var spot = u && u.price > 0 ? u.price : null;
+    var sigma = u && u.sigma > 0 ? u.sigma : p.sigma;
+    var today = todayLocal();
+    var daysLeft = T.daysBetween(today, p.expiry_date);
+    var mtm = spot && sigma > 0 ? T.markCents(p, spot, sigma, today) : null;
+    var html = '<article class="card pos-open" data-symbol="' + esc(p.symbol) + '" data-pos="' + esc(p.id) + '">';
+    html += '<div class="pos-title">' + esc(p.name) + " · " + sideLabel(p.side) + " · " + p.tenor + "天</div>";
+    html += '<div class="meta">' + esc(p.symbol) + " · 开仓 " + esc(positionOpenedLabel(p)) + " · 单号 " + esc(shortOrderNo(p)) + "</div>";
+    html += '<div class="kv">'
+      + "<div><span class=\"k\">名义</span><b>" + coins(p.notional_cents) + "</b></div>"
+      + "<div><span class=\"k\">权利金</span><b>" + coins(p.premium_cents) + "</b></div>"
+      + "<div><span class=\"k\">行权价</span><b>" + price(p.strike) + "</b></div>"
+      + "<div><span class=\"k\">现价</span><b class=\"pos-spot\">" + (spot ? price(spot) : "—") + "</b></div>"
+      + "<div><span class=\"k\">到期</span><b>" + esc(p.expiry_date) + "</b></div>"
+      + "<div><span class=\"k\">剩余</span><b>" + (daysLeft >= 0 ? daysLeft + " 天" : "已过期") + "</b></div>";
+    if (mtm != null) {
+      var pnl = mtm - p.premium_cents;
+      html += "<div><span class=\"k\">估值</span><b class=\"pos-mtm\">" + coins(mtm) + "</b></div>"
+        + "<div><span class=\"k\">浮动盈亏</span><b class=\"pos-pnl " + pnlClass(pnl) + "\">" + coins(pnl, true) + "</b></div>";
+    }
+    html += "</div>";
+    if (daysLeft < 0) {
+      html += '<p class="muted hint">已过到期日。行情里出现到期日或之后的收盘价时会自动结算；休市就顺延到下一笔收盘。</p>';
+    } else {
+      html += '<p class="muted hint">估值用期权定价公式、利率按 0，不含 8% 保证金，只供参考。现价还在行权价附近时，估值会低于权利金，差额主要是这 8%。真正结算只看到期收盘价。</p>';
+    }
+    if (!isLive()) {
+      html += '<button type="button" class="test-btn" data-action="test-settle" data-value="' + esc(p.id) + '"'
+        + (spot ? "" : " disabled") + ">模拟快进 / 立即结算（可假设涨跌）</button>";
+      html += '<p class="muted hint">测试按钮：不等 15 天或 30 天，现在就结算；可以假设股价涨跌几个百分点，看增发 / 销毁怎么走。</p>';
+    } else if (daysLeft < 0) {
+      html += '<p class="muted hint">到期后由系统自动结算，记入统一账本。</p>';
+    }
+    html += "</article>";
+    return html;
+  }
+
+  function renderSettled(p) {
+    if (p.status === "refunded") {
+      return '<article class="card"><div class="badges"><span class="badge badge-stale">已退回</span></div>'
+        + '<div class="pos-title">' + esc(p.name) + " · " + sideLabel(p.side) + " · " + p.tenor + "天</div>"
+        + '<div class="kv"><div><span class="k">退回权利金</span><b>' + coins(p.premium_cents) + "</b></div></div>"
+        + '<p class="muted hint">' + esc(p.refund_reason || "标的已下架") + "。手续费下单时已销毁，不退。</p></article>";
+    }
+    var html = '<article class="card">';
+    html += '<div class="badges">';
+    if (p.test_settle) html += '<span class="badge badge-test">测试结算</span>';
+    else html += '<span class="badge">到期结算</span>';
+    html += "</div>";
+    html += '<div class="pos-title">' + esc(p.name) + " · " + sideLabel(p.side) + " · " + p.tenor + "天</div>";
+    html += '<div class="kv">'
+      + "<div><span class=\"k\">行权价</span><b>" + price(p.strike) + "</b></div>"
+      + "<div><span class=\"k\">结算价</span><b>" + price(p.settle_price) + "</b></div>"
+      + "<div><span class=\"k\">赔付</span><b>" + coins(p.payoff_cents) + "</b></div>"
+      + "<div><span class=\"k\">净盈亏</span><b class=\"" + pnlClass(p.pnl_cents) + "\">" + coins(p.pnl_cents, true) + "</b></div>"
+      + "</div>";
+    html += '<p class="muted hint">' + esc(p.settle_date || "") + (p.test_settle ? " · 测试结算" + (p.sim_move_pct ? "（假设" + (p.sim_move_pct > 0 ? "涨 " : "跌 ") + Math.abs(p.sim_move_pct) + "%）" : "（按最新收盘价）") : " · 到期日或之后的第一笔收盘") + "</p>";
+    html += "</article>";
+    return html;
+  }
+
+  function renderPositions() {
+    var open = state.positions.filter(function (p) { return p.status === "open"; });
+    var settled = state.positions.filter(function (p) { return p.status === "settled" || p.status === "refunded"; }).slice(0, 20);
+    var html = '<section class="panel intro">'
+      + "<p>未到期的仓位停在这里。行情文件里一旦有到期日或更晚的收盘价，打开页面就会自动结算。</p>";
+    if (open.length) {
+      html += '<p class="muted">每笔持仓上的「模拟快进」是测试用的：不用干等半个月，还能假设涨跌，看增发和销毁。</p>';
+    }
+    html += "</section>";
+    if (!open.length) {
+      html += '<section class="card empty">还没有未平仓。去行情里挑一只，下一笔 15 天或 30 天的平值期权。'
+        + '<div class="card-actions"><button type="button" class="primary" data-action="goto" data-value="">去首页挑股票</button></div></section>';
+    } else {
+      open.forEach(function (p) { html += renderOpenPosition(p); });
+    }
+    if (settled.length) {
+      html += '<h2 class="section">已结算</h2>';
+      settled.forEach(function (p) { html += renderSettled(p); });
+    }
+    return html;
+  }
+
+  function eventTime(ev) {
+    return ev.ts || ev.created_at || ev.createdAt || "";
+  }
+
+  function eventNote(ev) {
+    if (ev.note) return ev.note;
+    var reasons = {
+      signup: "开户增发",
+      fee: "手续费销毁",
+      premium_escrow: "权利金托管",
+      settlement_profit: "到期盈利增发",
+      settlement_loss: "到期亏损销毁",
+      settlement_flat: "到期平局",
+      refund: "退回权利金",
+      reset: "重置试用",
+    };
+    return reasons[ev.reason] || reasons[ev.kind] || ev.kind || "";
+  }
+
+  function renderLedgerPreview(limit) {
+    var rows = (state.events || []).slice(0, limit || 20);
+    var html = '<h2 class="section">近期流水</h2><section class="card">';
+    if (!rows.length) html += '<p class="empty">还没有流水。</p>';
+    else rows.forEach(function (ev) { html += renderEvent(ev); });
+    if ((state.events || []).length > rows.length) {
+      html += '<p class="board-more"><button type="button" class="ghost" data-action="goto" data-value="dash">查看全部流水</button></p>';
+    }
+    html += "</section>";
+    return html;
+  }
+
+  function renderWallet() {
+    if (isLive()) {
+      var email = session.me.profile && session.me.profile.email;
+      return '<section class="panel">'
+        + '<div class="k">可用余额</div>'
+        + '<div class="nav-hero">' + coins(state.client_cents) + "</div>"
+        + "<p>这是你登录后的账户，记在统一账本里。开户时发给你 1,000,000 枚虚拟太空币。</p>"
+        + (email ? '<p class="muted">已登录 ' + esc(email) + "。换手机只要再用这个邮箱登录，账户还在。</p>" : "")
+        + '<p class="muted">托管中的权利金 ' + coins(state.escrow_cents) + "，到期结算后会按结果退回或增发。</p>"
+        + "</section>"
+        + renderLedgerPreview(20)
+        + '<section class="card" style="margin-top:12px">'
+        + '<button type="button" class="ghost" data-action="logout">退出登录</button>'
+        + "</section>";
+    }
+    return '<section class="panel">'
+      + '<div class="k">可用余额</div>'
+      + '<div class="nav-hero">' + coins(state.client_cents) + "</div>"
+      + "<p>这是本机试用，不计入统一账本。起始给你 1,000,000 枚虚拟太空币。</p>"
+      + '<p class="muted">余额、持仓、增发和销毁只保存在这台手机的浏览器里。清掉浏览器数据或换一台手机，记录就没了。</p>'
+      + "</section>"
+      + renderLedgerPreview(20)
+      + '<section class="card" style="margin-top:12px">'
+      + "<p>重置会把这台手机上的试用钱包、持仓和流水全部回到起点。不会影响已登录的统一账本。</p>"
+      + '<button type="button" class="danger" data-action="reset-ask">重置试用</button>'
+      + "</section>";
+  }
+
+  function renderEvent(ev) {
+    var amt = "";
+    var cls = "";
+    if (ev.kind === "mint") {
+      amt = "+" + formatCoins(ev.amount_cents);
+      cls = "pnl-pos";
+    } else if (ev.kind === "burn") {
+      amt = "−" + formatCoins(ev.amount_cents);
+      cls = "pnl-neg";
+    } else if (ev.kind === "refund") {
+      amt = "+" + formatCoins(ev.amount_cents);
+      cls = "flat";
+    } else if (ev.kind === "hold") {
+      amt = formatCoins(ev.amount_cents);
+      cls = "flat";
+    }
+    return '<div class="event">'
+      + '<div class="when">' + esc(formatWhen(eventTime(ev))) + "</div>"
+      + '<div class="amt ' + cls + '">' + esc(amt) + "</div>"
+      + '<div class="note">' + esc(eventNote(ev)) + "</div>"
+      + "</div>";
+  }
+
+  function renderAdmin() {
+    if (!isLive() || !session.me.profile || !session.me.profile.is_admin) {
+      return '<section class="panel"><p>没有管理权限。</p></section>';
+    }
+    if (!adminData) {
+      TKB_API.admin().then(function (res) {
+        if (res.status === 200) { adminData = res.json; render(); }
+        else toast((res.json && res.json.error) || "管理页加载失败");
+      }).catch(function (err) { toast(err.message || "管理页加载失败"); });
+      return '<section class="panel"><p>正在加载管理数据…</p></section>';
+    }
+    var d = adminData;
+    var html = '<div class="pagebar"><h1>管理</h1></div><section class="panel">'
+      + '<div class="k">统一账本</div>'
+      + '<div class="stat-grid">'
+      + stat("累计发行", coins(d.totals.issued_cents))
+      + stat("累计增发", coins(d.totals.minted_cents))
+      + stat("累计销毁", coins(d.totals.burned_cents))
+      + stat("当前流通", coins(d.totals.circulating_cents))
+      + stat("系统盈亏", coins(d.system_pnl_cents, true))
+      + stat("手续费已销毁", coins(d.fees_burned_cents))
+      + "</div>"
+      + "<p>" + (d.totals.ok ? "账本平衡：所有余额 + 托管权利金 = 流通量。" : "账本不平衡，需要检查。") + "</p>"
+      + "</section>";
+    html += '<h2 class="section">客户</h2><section class="card"><table class="admin-table"><thead><tr><th>邮箱</th><th class="num">余额</th><th class="num">托管</th><th class="num">持仓</th></tr></thead><tbody>';
+    d.clients.forEach(function (c) {
+      html += "<tr><td>" + esc(c.email) + (c.is_admin ? " · 管理" : "") + "</td><td class=\"num\">" + formatCoins(c.balance_cents) + "</td><td class=\"num\">" + formatCoins(c.escrow_cents) + "</td><td class=\"num\">" + esc(c.open_positions) + "</td></tr>";
+    });
+    html += "</tbody></table></section>";
+    html += '<h2 class="section">每只股票上押了多少</h2><section class="card">';
+    if (!d.exposure.length) html += '<p class="empty">现在没有未到期的仓。</p>';
+    else {
+      html += '<table class="admin-table"><thead><tr><th>标的</th><th>方向</th><th class="num">名义</th><th class="num">笔数</th></tr></thead><tbody>';
+      d.exposure.forEach(function (e) {
+        html += "<tr><td>" + esc(e.name) + "<div class=\"muted\">" + esc(e.symbol) + "</div></td><td>" + sideLabel(e.side) + "</td><td class=\"num\">" + formatCoins(e.notional_cents) + "</td><td class=\"num\">" + e.positions + "</td></tr>";
+      });
+      html += "</tbody></table>";
+    }
+    html += "</section>";
+    html += '<h2 class="section">大单（名义 ≥ 5 万）</h2><section class="card">';
+    if (!d.large_orders.length) html += '<p class="empty">还没有达到门槛的订单。</p>';
+    else {
+      html += '<table class="admin-table"><thead><tr><th>标的</th><th>状态</th><th class="num">名义</th></tr></thead><tbody>';
+      d.large_orders.forEach(function (o) {
+        html += "<tr><td>" + esc(o.name) + " " + sideLabel(o.side) + " " + o.tenor + "天<div class=\"muted\">" + esc(o.symbol) + "</div></td><td>" + esc(o.status) + "</td><td class=\"num\">" + formatCoins(o.notional_cents) + "</td></tr>";
+      });
+      html += "</tbody></table>";
+    }
+    html += "</section>";
+    return html;
+  }
+
+  function renderDash() {
+    if (isLive()) {
+      var html = '<section class="panel">'
+        + '<div class="k">我的账户</div>'
+        + '<div class="nav-hero">' + coins(state.client_cents) + "</div>"
+        + '<div class="stat-grid">'
+        + stat("我的增发", coins(state.minted_cents))
+        + stat("我的销毁", coins(state.burned_cents))
+        + stat("托管权利金", coins(state.escrow_cents))
+        + stat("可用余额", coins(state.client_cents))
+        + "</div>"
+        + "<p>系统是唯一对手方。你赚钱，就多印太空币给你；你亏钱或交手续费，就把那些烧掉。这些记录在统一账本里。</p>"
+        + "</section>";
+      if (session.me.profile && session.me.profile.is_admin) {
+        html += '<section class="card" style="margin-top:12px"><p>你是管理员，可以看全部客户、系统盈亏和每只股票的敞口。</p>'
+          + '<button type="button" class="primary" data-action="goto" data-value="admin">打开管理页</button></section>';
+      }
+      html += renderBoard();
+      html += '<h2 class="section">增发 / 销毁记录</h2><section class="card">';
+      if (!state.events.length) html += '<p class="empty">还没有流水。</p>';
+      else state.events.forEach(function (ev) { html += renderEvent(ev); });
+      html += "</section>";
+      return html;
+    }
+    var ok = T.identityHolds(state);
+    var html = '<section class="panel">'
+      + '<div class="k">币净值 · 储备 / 流通量</div>'
+      + '<div class="nav-hero">' + formatNav(T.nav(state)) + "</div>"
+      + '<p class="muted">USDT / 枚。这是本机试用账，不计入统一账本。</p>'
+      + '<div class="stat-grid">'
+      + stat("流通量", coins(state.supply_cents))
+      + stat("累计增发", coins(state.minted_cents))
+      + stat("累计销毁", coins(state.burned_cents))
+      + stat("托管权利金", coins(state.escrow_cents))
+      + stat("我的余额", coins(state.client_cents))
+      + stat("系统库存", coins(state.system_cents))
+      + "</div>"
+      + "<p>" + (ok ? "账本平衡：余额 + 系统库存 + 托管 = 流通量。" : "账本不平，建议在钱包里重置。") + "</p>"
+      + "<p>系统是唯一对手方，不对冲。你赚钱，就多印太空币给你；你亏钱，就把亏掉的那些烧掉。</p>"
+      + "</section>";
+    html += '<h2 class="section">增发 / 销毁记录</h2><section class="card">';
+    if (!state.events.length) {
+      html += '<p class="empty">还没有流水。</p>';
+    } else {
+      state.events.forEach(function (ev) { html += renderEvent(ev); });
+    }
+    html += "</section>";
+    html += '<p class="muted hint">这些记录只保存在这台手机的浏览器里，试用账不会上传。</p>';
+    if (apiOn()) html += renderBoard();
+    return html;
+  }
+
+  function stat(k, v) {
+    return '<div class="stat"><div class="stat-k">' + k + '</div><div class="stat-v">' + v + "</div></div>";
+  }
+
+  // ---------- shell ----------
+  function navTab() {
+    if (route.view === "home" || route.view === "market" || route.view === "order") return "home";
+    return route.view;
+  }
+
+  function renderHeader() {
+    var nav = document.getElementById("nav-label");
+    var chip = document.getElementById("auth-chip");
+    if (sessionPending && !isLive()) {
+      document.getElementById("balance").textContent = "—";
+      nav.textContent = "正在登录…";
+      if (chip) {
+        chip.style.display = apiOn() ? "" : "none";
+        chip.textContent = "登录";
+        chip.disabled = true;
+        chip.classList.remove("on");
+        chip.setAttribute("data-action", "auth");
+      }
+      return;
+    }
+    if (chip) chip.disabled = false;
+    document.getElementById("balance").innerHTML = coins(state.client_cents);
+    if (isLive()) {
+      var mail = session.me.profile && session.me.profile.email ? session.me.profile.email : "已登录";
+      nav.innerHTML = esc(mail) + ' <span class="mode-badge live">统一账本</span>';
+      if (chip) { chip.textContent = "退出"; chip.classList.add("on"); chip.setAttribute("data-action", "logout"); }
+    } else {
+      nav.innerHTML = apiOn()
+        ? '<span class="mode-badge">试用</span> 不入总账'
+        : "净值 " + formatNav(T.nav(state)) + " USDT";
+      if (chip) {
+        chip.style.display = apiOn() ? "" : "none";
+        chip.textContent = "登录";
+        chip.classList.remove("on");
+        chip.setAttribute("data-action", "auth");
+      }
+    }
+    var openCount = state.positions.filter(function (p) { return p.status === "open"; }).length;
+    var current = navTab();
+    document.querySelectorAll(".tabbar button").forEach(function (btn) {
+      var on = btn.getAttribute("data-tab") === current;
+      if (on) btn.setAttribute("aria-current", "page");
+      else btn.removeAttribute("aria-current");
+      if (btn.getAttribute("data-tab") === "positions") {
+        var label = btn.querySelector(".tab-label");
+        if (label) label.textContent = openCount ? "持仓" + openCount : "持仓";
+      }
+    });
+  }
+
+  function renderView() {
+    if (route.view === "market") return renderMarketPage();
+    if (route.view === "order") return renderOrder();
+    if (route.view === "positions") return renderPositions();
+    if (route.view === "wallet") return renderWallet();
+    if (route.view === "dash") return renderDash();
+    if (route.view === "guide") return renderGuide();
+    if (route.view === "admin") return renderAdmin();
+    return renderHome();
+  }
+
+  function render() {
+    renderHeader();
+    var main = document.getElementById("main");
+    if (sessionPending && !isLive()) {
+      main.innerHTML = '<section class="panel loading-panel"><p>正在登录…</p></section>';
+      main.classList.remove("has-dock");
+      clearInterval(bannerTimer);
+      return;
+    }
+    main.innerHTML = renderView();
+    main.classList.toggle("has-dock", route.view === "order");
+    if (route.view === "order") fillBill();
+    if (route.view === "home") startBanner();
+    else clearInterval(bannerTimer);
+  }
+
+  function openSheet(title, bodyHtml, confirmLabel, handler) {
+    document.getElementById("sheet-title").textContent = title;
+    document.getElementById("sheet-body").innerHTML = bodyHtml;
+    document.getElementById("sheet-confirm").textContent = confirmLabel;
+    sheetHandler = handler;
+    document.getElementById("sheet").hidden = false;
+  }
+
+  function closeSheet() {
+    document.getElementById("sheet").hidden = true;
+    sheetHandler = null;
+    stopOtpTick();
+    var confirm = document.getElementById("sheet-confirm");
+    if (confirm) confirm.disabled = false;
+  }
+
+  var SIM_MOVES = [-10, -5, 0, 5, 10];
+  var simMove = 0;
+  var simPosition = null;
+
+  function simSettlePrice(u) {
+    return Math.round(u.price * (1 + simMove / 100) * 10000) / 10000;
+  }
+
+  function renderSimBody() {
+    var position = simPosition;
+    var u = underlyingBySymbol(position.symbol);
+    var settle = simSettlePrice(u);
+    var payoff = T.payoffCents(position.side, position.strike, settle, position.notional_cents);
+    var pnl = payoff - position.premium_cents;
+    var html = "<p>测试用：不等到 " + esc(position.expiry_date) + "，现在就结算 <b>"
+      + esc(position.name) + " " + sideLabel(position.side) + "</b>。</p>"
+      + '<div class="k">假设到期时股价相对最新收盘</div><div class="sim-moves">';
+    SIM_MOVES.forEach(function (m) {
+      var on = m === simMove;
+      html += '<button type="button" class="chip' + (on ? " on" : "") + '" data-action="sim-move" data-value="' + m + '">'
+        + (m > 0 ? "涨 " + m + "%" : m < 0 ? "跌 " + (-m) + "%" : "不变") + "</button>";
+    });
+    html += "</div>"
+      + '<div class="kv sim-kv">'
+      + '<div><span class="k">行权价</span><b>' + price(position.strike) + "</b></div>"
+      + '<div><span class="k">结算价</span><b>' + price(settle) + "</b></div>"
+      + '<div><span class="k">赔付</span><b>' + coins(payoff) + "</b></div>"
+      + '<div><span class="k">净盈亏</span><b class="' + pnlClass(pnl) + '">' + coins(pnl, true) + "</b></div>"
+      + "</div>"
+      + "<p>" + (pnl > 0 ? "你赚了：系统<b>增发</b> " + coins(pnl) + " 给你。"
+        : pnl < 0 ? "你亏了：这 " + coins(-pnl) + " 会被<b>销毁</b>。" : "不赚不亏，不增发也不销毁。")
+      + "手续费下单时已销毁，不在这笔净盈亏里。</p>"
+      + '<p class="muted">「不变」= 按最新收盘价 ' + esc(u.as_of || "") + " 结算；平值期权这时赔付为 0，权利金整笔烧掉。正式到期仍等行情里出现到期日或之后的收盘价。</p>";
+    return html;
+  }
+
+  function askTestSettle(id) {
+    var position = null;
+    state.positions.forEach(function (p) {
+      if (p.id === id && p.status === "open") position = p;
+    });
+    if (!position) return;
+    var u = underlyingBySymbol(position.symbol);
+    if (!u || !(u.price > 0)) {
+      toast("没有当前价，不能测试结算");
+      return;
+    }
+    simPosition = position;
+    simMove = 0;
+    openSheet("模拟快进", renderSimBody(), "按这个价结算", function () {
+      if (busy) return;
+      busy = true;
+      var live = underlyingBySymbol(position.symbol);
+      if (!live || !(live.price > 0)) {
+        busy = false;
+        closeSheet();
+        toast("没有当前价，不能测试结算");
+        return;
+      }
+      var settle = simSettlePrice(live);
+      var result = T.settlePosition(
+        state,
+        position.id,
+        settle,
+        live.as_of || todayLocal(),
+        new Date().toISOString(),
+        true,
+        simMove ? "测试结算（假设" + (simMove > 0 ? "涨 " : "跌 ") + Math.abs(simMove) + "%）" : "测试结算（按最新收盘价）"
+      );
+      busy = false;
+      closeSheet();
+      simPosition = null;
+      if (!result.ok) {
+        toast(result.error);
+        return;
+      }
+      result.position.sim_move_pct = simMove;
+      save();
+      render();
+      toast("测试结算完成，净盈亏 " + signedCoins(result.pnl_cents) + " 太空币"
+        + (result.minted_cents ? "（增发）" : result.burned_cents ? "（销毁）" : ""));
+    });
+  }
+
+  function startAuth() {
+    if (!apiOn()) {
+      toast("统一账本还没接上，现在只能本机试用");
+      return;
+    }
+    if (sessionPending) {
+      toast("正在登录，请稍候");
+      return;
+    }
+    authStep = { stage: "email" };
+    openSheet(
+      "登录统一账本",
+      "<p>用邮箱登录。系统会发一封邮件，请点开其中的登录链接。如果邮件里有 6 位验证码，也可以在下一步直接输入。</p><p>登录后，余额和持仓记在统一账本，换手机也能继续。不登录也可以试用，但试用不会写入总账。</p>"
+        + '<input id="auth-email" type="email" inputmode="email" autocomplete="email" placeholder="邮箱">',
+      "发送登录邮件",
+      submitAuth
+    );
+    setTimeout(function () {
+      var el = document.getElementById("auth-email");
+      if (el) el.focus();
+      syncAuthSendButton();
+    }, 50);
+  }
+
+  async function submitAuth() {
+    if (!authStep) return;
+    if (authStep.stage === "email") {
+      if (authSending || busy) return;
+      if (otpCooldownLeft() > 0) {
+        syncAuthSendButton();
+        toast("发送太频繁，请稍后再试。免费邮箱每小时只能发两封。");
+        return;
+      }
+      var emailInput = document.getElementById("auth-email");
+      var email = emailInput ? emailInput.value : "";
+      authSending = true;
+      busy = true;
+      syncAuthSendButton();
+      try {
+        var started = await TKB_API.startOtp(email);
+        if (started.status !== 200 || !started.json.ok) {
+          toast((started.json && started.json.error) || "发送失败");
+          return;
+        }
+        markOtpSent();
+        stopOtpTick();
+        authStep = { stage: "code", email: started.json.email };
+        document.getElementById("sheet-title").textContent = "打开邮件或输入验证码";
+        document.getElementById("sheet-body").innerHTML = "<p>登录邮件已发到 " + esc(started.json.email) + "。请打开邮件并点击登录链接；如果有 6 位验证码，也可以在下面输入。</p>"
+          + (started.json.code ? '<p class="muted">测试环境验证码：' + esc(started.json.code) + "</p>" : "")
+          + '<input id="auth-code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="验证码（如有）">';
+        var confirm = document.getElementById("sheet-confirm");
+        if (confirm) { confirm.disabled = false; confirm.textContent = "登录"; }
+        var codeInput = document.getElementById("auth-code");
+        if (codeInput) codeInput.focus();
+      } catch (err) {
+        toast(err.message || "发送失败");
+      } finally {
+        authSending = false;
+        busy = false;
+        if (authStep && authStep.stage === "email") syncAuthSendButton();
+      }
+      return;
+    }
+    if (busy) return;
+    var box = document.getElementById("auth-code");
+    var code = box ? box.value : "";
+    busy = true;
+    var confirm = document.getElementById("sheet-confirm");
+    if (confirm) { confirm.disabled = true; confirm.textContent = "正在登录…"; }
+    try {
+      var verified = await TKB_API.verifyOtp(authStep.email, code);
+      if (verified.status !== 200 || !verified.json.token) {
+        toast((verified.json && verified.json.error) || "登录失败");
+        return;
+      }
+      var me = await TKB_API.me();
+      if (me.status !== 200 || !me.json.profile) {
+        toast("登录成功，但账户加载失败");
+        return;
+      }
+      applySession(verified.json.token, me.json);
+      sessionPending = false;
+      await loadBoard();
+      closeSheet();
+      authStep = null;
+      render();
+      toast(verified.json.created ? "欢迎，已为你开户并发放 1,000,000 枚" : "欢迎回来");
+    } catch (err) {
+      toast(err.message || "登录失败");
+    } finally {
+      busy = false;
+      if (confirm && authStep && authStep.stage === "code") {
+        confirm.disabled = false;
+        confirm.textContent = "登录";
+      }
+    }
+  }
+
+  function logout() {
+    clearSession();
+    if (route.view === "admin") go("");
+    else render();
+    toast("已退出，现在是本机试用");
+  }
+
+  function askReset() {
+    openSheet(
+      "重置模拟",
+      "<p>钱包、持仓、流通量、累计增发销毁和流水都会回到起点。</p><p>这份只保存在这台手机浏览器里的存档会被清掉。</p>",
+      "确认重置",
+      function () {
+        state = freshState("重置模拟 · 钱包回到 1,000,000 枚");
+        save();
+        closeSheet();
+        go("wallet");
+        toast("已重置");
+      }
+    );
+  }
+
+  var lastMarketFetch = 0;
+
+  async function loadMarket(manual, silent) {
+    marketError = "";
+    lastMarketFetch = Date.now();
+    try {
+      var res = await fetch("data/market.json?t=" + Date.now(), { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      var data = await res.json();
+      if (!data.underlyings || !data.underlyings.length) throw new Error("行情是空的");
+      market = data;
+      marketFromCache = false;
+      localStorage.setItem(MARKET_CACHE_KEY, JSON.stringify(data));
+    } catch (err) {
+      if (!market) {
+        try {
+          var cached = localStorage.getItem(MARKET_CACHE_KEY);
+          if (cached) {
+            market = JSON.parse(cached);
+            marketFromCache = true;
+          }
+        } catch (ignore) { /* keep the error */ }
+      }
+      marketError = market ? "网络不可用，正在用本机缓存的行情" : "行情加载失败";
+    }
+    if (market && market.underlyings && !isLive()) {
+      var refunded = T.refundDelisted(state, market.underlyings, new Date().toISOString());
+      if (refunded.length) {
+        save();
+        toast(refunded.length + " 笔旧标的（ETF）已下架，权利金已退回钱包");
+      }
+      var settled = T.autoSettle(state, market.underlyings, new Date().toISOString());
+      if (settled.length) {
+        save();
+        toast("已按到期收盘价结算 " + settled.length + " 笔");
+      } else if (manual && !marketError) {
+        toast("行情已更新");
+      }
+    } else if (manual && !marketError && isLive()) {
+      toast("行情已更新");
+    }
+    if (silent && route.view === "order" && document.activeElement && document.activeElement.id === "notional") {
+      fillBill();
+      scheduleLive(200);
+      return;
+    }
+    render();
+    scheduleLive(200);
+  }
+
+  function anyMarketOpen() {
+    return MARKETS.some(function (m) { var s = T.marketSession(m.id, new Date()); return s && s.open; });
+  }
+
+  var OPEN_POLL_MS = 4000;
+  var CLOSED_POLL_MS = 120000;
+  var liveCtl = { timer: null, inflight: false, fails: 0 };
+
+  function symbolsToPoll() {
+    if (!market || !market.underlyings) return [];
+    if (document.hidden) return [];
+    if (route.view === "home") return market.underlyings.slice();
+    if (route.view === "market") {
+      return market.underlyings.filter(function (u) { return u.market === route.market; });
+    }
+    if (route.view === "order") {
+      var one = underlyingBySymbol(draft.symbol);
+      return one ? [one] : [];
+    }
+    if (route.view === "positions") {
+      var wanted = {};
+      state.positions.forEach(function (p) { if (p.status === "open") wanted[p.symbol] = true; });
+      return market.underlyings.filter(function (u) { return wanted[u.symbol]; });
+    }
+    return [];
+  }
+
+  function applyTicks(ticks) {
+    if (!ticks || !market) return false;
+    var changed = false;
+    market.underlyings.forEach(function (u) {
+      var t = ticks[u.symbol];
+      if (!t || !(t.price > 0)) return;
+      var same = !pricesDiffer(u.price, t.price)
+        && (!t.prev || !pricesDiffer(u.prev_close, t.prev))
+        && u.price_time === t.time
+        && !!u.live;
+      if (same) return;
+      u.price = t.price;
+      if (t.prev > 0) u.prev_close = t.prev;
+      if (t.time) u.price_time = t.time;
+      u.price_kind = "live";
+      u.live = true;
+      u.live_delayed = !!t.delayed;
+      changed = true;
+    });
+    return changed;
+  }
+
+  function patchVisibleQuotes() {
+    if (!market) return;
+    document.querySelectorAll("[data-symbol]").forEach(function (el) {
+      var u = underlyingBySymbol(el.getAttribute("data-symbol"));
+      if (!u) return;
+      var pEl = el.querySelector(".price");
+      if (pEl) pEl.innerHTML = price(u.price);
+      var cEl = el.querySelector(".change");
+      if (cEl) {
+        var chg = changeInfo(u.price, u.prev_close);
+        cEl.className = "change " + (chg ? chg.cls : "flat");
+        cEl.textContent = chg ? chg.text : "—";
+      }
+      var st = el.querySelector(".live-stamp");
+      if (st) st.innerHTML = priceStamp(u);
+      var strike = el.querySelector(".strike-px");
+      if (strike) strike.textContent = T.formatPriceCoins(u.price);
+    });
+    var ms = document.getElementById("market-stamp");
+    if (ms && route.view === "market") {
+      var list = market.underlyings.filter(function (u) { return u.market === route.market; });
+      ms.innerHTML = marketStamp(list, route.market);
+    }
+    if (route.view === "order") fillBill();
+    if (route.view === "positions") {
+      document.querySelectorAll(".pos-open[data-pos]").forEach(function (el) {
+        var id = String(el.getAttribute("data-pos") || "");
+        var pos = null;
+        state.positions.forEach(function (p) { if (String(p.id) === id) pos = p; });
+        if (!pos) return;
+        var u = underlyingBySymbol(pos.symbol);
+        var spot = u && u.price > 0 ? u.price : null;
+        var sigma = u && u.sigma > 0 ? u.sigma : pos.sigma;
+        var spotEl = el.querySelector(".pos-spot");
+        if (spotEl) spotEl.innerHTML = spot ? price(spot) : "—";
+        if (spot && sigma > 0) {
+          var mtm = T.markCents(pos, spot, sigma, todayLocal());
+          var pnl = mtm - pos.premium_cents;
+          var mtmEl = el.querySelector(".pos-mtm");
+          var pnlEl = el.querySelector(".pos-pnl");
+          if (mtmEl) mtmEl.innerHTML = coins(mtm);
+          if (pnlEl) { pnlEl.className = "pos-pnl " + pnlClass(pnl); pnlEl.innerHTML = coins(pnl, true); }
+        }
+      });
+    }
+    // Rebuild movers rows if the ranking changed, otherwise prices were already patched.
+    var box = document.querySelector(".movers .rows");
+    if (box && (route.view === "home" || route.view === "market")) {
+      var src = route.view === "market"
+        ? market.underlyings.filter(function (u) { return u.market === route.market; })
+        : market.underlyings;
+      var rows = T.topMovers(src, route.view === "home" ? 5 : 3, moversDir);
+      var nowIds = rows.map(function (u) { return u.symbol; }).join(",");
+      var oldIds = Array.prototype.map.call(box.querySelectorAll("[data-symbol]"), function (el) { return el.getAttribute("data-symbol"); }).join(",");
+      if (nowIds !== oldIds) {
+        box.innerHTML = rows.map(function (u, i) { return stockRow(u, '<span class="rank">' + (i + 1) + "</span>"); }).join("");
+      }
+    }
+  }
+
+  function pollDelay(list) {
+    if (!list.length) return CLOSED_POLL_MS;
+    var now = new Date();
+    var open = list.some(function (u) {
+      var s = T.marketSession(u.market, now);
+      return s && s.open;
+    });
+    if (open) return OPEN_POLL_MS;
+    if (liveCtl.fails >= 3) return CLOSED_POLL_MS;
+    return CLOSED_POLL_MS;
+  }
+
+  function scheduleLive(ms) {
+    clearTimeout(liveCtl.timer);
+    liveCtl.timer = setTimeout(tickLive, ms);
+  }
+
+  function tickLive() {
+    if (liveCtl.inflight) return;
+    if (document.hidden) return;
+    if (!window.TKB_LIVE || !market) { scheduleLive(OPEN_POLL_MS); return; }
+    var list = symbolsToPoll();
+    if (!list.length) { scheduleLive(OPEN_POLL_MS); return; }
+    liveCtl.inflight = true;
+    TKB_LIVE.fetchQuotes(list).then(function (ticks) {
+      liveCtl.fails = 0;
+      if (applyTicks(ticks)) patchVisibleQuotes();
+      var note = document.querySelector(".feed-note");
+      if (note && !feedNotice(route.view === "market" ? route.market : null)) note.remove();
+    }).catch(function () {
+      liveCtl.fails += 1;
+      if (liveCtl.fails >= 3) {
+        var html = feedNotice(route.view === "market" ? route.market : null);
+        var host = document.querySelector(".stamp") || document.querySelector(".entries");
+        if (html && host && !document.querySelector(".feed-note")) {
+          host.insertAdjacentHTML("afterend", html);
+        }
+      }
+    }).then(function () {
+      liveCtl.inflight = false;
+      scheduleLive(pollDelay(list));
+    });
+  }
+
+  // Snapshot backup: quietly re-read market.json every 2 minutes while a market is open.
+  setInterval(function () {
+    if (document.hidden || !anyMarketOpen()) return;
+    if (Date.now() - lastMarketFetch < 110000) return;
+    loadMarket(false, true);
+  }, 30000);
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) {
+      clearTimeout(liveCtl.timer);
+      return;
+    }
+    tickLive();
+    if (Date.now() - lastMarketFetch > 60000) loadMarket(false, true);
+  });
+
+  document.body.addEventListener("click", function (event) {
+    var el = event.target.closest("[data-action], [data-tab]");
+    if (!el) return;
+    if (el.getAttribute("data-tab")) {
+      var t = el.getAttribute("data-tab");
+      if (t === "home") homeQuery = "";
+      go(t === "home" ? "" : t);
+      return;
+    }
+    var action = el.getAttribute("data-action");
+    var value = el.getAttribute("data-value");
+    if (action === "close-sheet") { closeSheet(); return; }
+    if (action === "reload-market") { loadMarket(true); return; }
+    if (action === "goto") { go(value || ""); return; }
+    if (action === "back") {
+      if (sessionNav > 0) history.back();
+      else go(value || "");
+      return;
+    }
+    if (action === "goto-market") { go("m/" + value); return; }
+    if (action === "open-order") { go(orderHash(value, draft.side, draft.tenor)); return; }
+    if (action === "pick-option") {
+      var parts = value.split("|");
+      go(orderHash(parts[0], parts[1], parts[2]));
+      return;
+    }
+    if (action === "set-option") {
+      var sp = value.split("|");
+      draft.side = sp[0];
+      draft.tenor = Number(sp[1]);
+      history.replaceState(null, "", "#/" + orderHash(draft.symbol, draft.side, draft.tenor));
+      render();
+      return;
+    }
+    if (action === "notional") {
+      draft.notional = value;
+      var input = document.getElementById("notional");
+      if (input) input.value = value;
+      document.querySelectorAll(".quick button").forEach(function (b) { b.classList.toggle("on", b === el); });
+      fillBill();
+      return;
+    }
+    if (action === "submit-order") { placeOrder(); return; }
+    if (action === "movers") {
+      moversDir = value === "down" ? "down" : "up";
+      render();
+      return;
+    }
+    if (action === "slide") {
+      var box = document.getElementById("slides");
+      if (box) box.scrollTo({ left: Number(value) * box.clientWidth, behavior: "smooth" });
+      return;
+    }
+    if (action === "clear-search") {
+      homeQuery = "";
+      var hs = document.getElementById("home-search");
+      if (hs) { hs.value = ""; hs.focus(); }
+      refreshHomeSearch();
+      return;
+    }
+    if (action === "sim-move") {
+      simMove = Number(value) || 0;
+      if (simPosition) document.getElementById("sheet-body").innerHTML = renderSimBody();
+      return;
+    }
+    if (action === "test-settle") { if (!isLive()) askTestSettle(Number(value)); return; }
+    if (action === "auth") { startAuth(); return; }
+    if (action === "logout") { logout(); return; }
+    if (action === "reset-ask") { if (!isLive()) askReset(); }
+  });
+
+  document.body.addEventListener("input", function (event) {
+    if (event.target.id === "home-search") {
+      homeQuery = event.target.value;
+      refreshHomeSearch();
+      return;
+    }
+    if (event.target.id === "notional") {
+      draft.notional = event.target.value;
+      var cents = parseNotional(draft.notional);
+      document.querySelectorAll(".quick button").forEach(function (b) {
+        b.classList.toggle("on", cents === Number(b.getAttribute("data-value")) * 100);
+      });
+      fillBill();
+    }
+  });
+
+  document.getElementById("sheet-confirm").addEventListener("click", function () {
+    if (sheetHandler) sheetHandler();
+  });
+
+  var sessionNav = 0;
+  window.addEventListener("hashchange", function () {
+    sessionNav += 1;
+    closeSheet();
+    applyRoute();
+  });
+
+  state = loadState();
+  route = parseHash();
+  if (route.view === "order") {
+    draft.symbol = route.symbol;
+    if (route.side) draft.side = route.side;
+    if (route.tenor) draft.tenor = route.tenor;
+  }
+  sessionPending = !!(window.TKB_API && TKB_API.sessionMaybePending && TKB_API.sessionMaybePending());
+  render();
+  loadMarket(false);
+  scheduleLive(400);
+  var boot = (window.TKB_API && TKB_API.restoreSession) ? TKB_API.restoreSession() : Promise.resolve();
+  boot.then(function () {
+    return Promise.all([refreshLive(), loadBoard()]);
+  }).then(function () {
+    sessionPending = false;
+    render();
+  }).catch(function () {
+    sessionPending = false;
+    render();
+  });
+
+  // Read-only snapshot for QA / debugging. Does not change behaviour.
+  window.__tkbQuotes = function () {
+    if (!market || !market.underlyings) return [];
+    return market.underlyings.map(function (u) {
+      return { symbol: u.symbol, name: u.name, market: u.market, price: u.price, prev_close: u.prev_close, sigma: u.sigma, live: !!u.live, live_delayed: !!u.live_delayed, price_time: u.price_time || null };
+    });
+  };
+})();
