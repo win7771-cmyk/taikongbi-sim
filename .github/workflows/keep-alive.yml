@@ -1,30 +1,22 @@
 name: Ledger keep-alive and settle
 
-# Pings the free Supabase project so it is less likely to pause after a week idle,
-# and runs expiry settlement through the Edge Function.
-# Needs repo secrets SUPABASE_URL and SERVICE_ROLE_KEY. Does nothing if they are missing.
+# Keep-alive and expiry settlement now run inside the Supabase project
+# (pg_cron jobs taikongbi-keepalive and taikongbi-settle, via pg_net).
+# This workflow is a no-op so it does not depend on GitHub Secrets.
+# Manual dispatch only, in case someone opens it from the Actions tab.
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "20 0,8,16 * * *"
 
 permissions:
   contents: read
 
 jobs:
-  settle:
+  noop:
     runs-on: ubuntu-latest
     steps:
-      - name: Call settle_expired
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SERVICE_ROLE_KEY: ${{ secrets.SERVICE_ROLE_KEY }}
+      - name: Explain
         run: |
-          if [ -z "$SUPABASE_URL" ] || [ -z "$SERVICE_ROLE_KEY" ]; then
-            echo "Secrets are not set; skip. Add SUPABASE_URL and SERVICE_ROLE_KEY when the project keys are in GitHub Secrets."
-            exit 0
-          fi
-          curl -sS -o /tmp/settle.json -w "%{http_code}"             -X POST "${SUPABASE_URL%/}/functions/v1/settle_expired"             -H "Authorization: Bearer $SERVICE_ROLE_KEY"             -H "apikey: $SERVICE_ROLE_KEY"             -H "Content-Type: application/json"             -d '{}' | tee /tmp/settle.status
-          echo
-          test "$(cat /tmp/settle.status)" -ge 200 && test "$(cat /tmp/settle.status)" -lt 300
+          echo "Keep-alive and settlement are scheduled in Supabase with pg_cron."
+          echo "Jobs: taikongbi-keepalive (0 */4 * * * UTC) and taikongbi-settle (15 8,16 * * * UTC)."
+          echo "This GitHub workflow no longer calls the project."

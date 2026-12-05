@@ -111,3 +111,53 @@ test("leaderboard and admin overview after two signups", async () => {
   assert.equal((data.clients || []).length, 2);
   assert.equal(Number(data.totals.issued_cents), ledger.SIGNUP_CENTS * 2);
 });
+
+test("SQL market_is_open follows cash hours, weekends and holidays", async () => {
+  const db = await freshDb();
+  async function open(market, iso) {
+    const { rows } = await db.query("SELECT app.market_is_open($1, $2::timestamptz) AS o", [market, iso]);
+    return !!rows[0].o;
+  }
+  // Monday 2026-12-07 09:30 Beijing = 01:30 UTC
+  assert.equal(await open("CN", "2026-12-07T01:30:00Z"), true);
+  assert.equal(await open("HK", "2026-12-07T01:30:00Z"), true);
+  assert.equal(await open("CN", "2026-12-07T01:29:00Z"), false);
+  assert.equal(await open("CN", "2026-12-07T03:30:00Z"), false); // 11:30 close, lunch
+  assert.equal(await open("CN", "2026-12-07T05:00:00Z"), true); // 13:00
+  assert.equal(await open("CN", "2026-12-07T07:00:00Z"), false); // 15:00 close
+  assert.equal(await open("CN", "2026-12-06T01:30:00Z"), false); // Sunday
+  assert.equal(await open("CN", "2026-01-01T01:30:00Z"), false); // CN holiday
+  // US before 23/5: Monday 09:30 ET winter = 14:30 UTC
+  assert.equal(await open("US", "2026-12-07T14:30:00Z"), true);
+  // 23/5 starts 2026-12-07T02:00:00Z; 02:30 UTC is 21:30 ET Sunday night / Monday morning Beijing
+  assert.equal(await open("US", "2026-12-07T02:30:00Z"), true);
+  // Saturday afternoon ET still closed
+  assert.equal(await open("US", "2026-12-05T18:00:00Z"), false);
+});
+
+test("SQL ensure_bots creates 30 marked bot accounts without minting twice", async () => {
+  const db = await freshDb();
+  const first = await db.query("SELECT app.ensure_bots() AS r");
+  const a = ledger.asObj(first.rows[0].r);
+  assert.equal(a.ok, true);
+  assert.equal(Number(a.created), 30);
+  const second = await db.query("SELECT app.ensure_bots() AS r");
+  const b = ledger.asObj(second.rows[0].r);
+  assert.equal(Number(b.created), 0);
+  assert.equal(Number(b.existing), 30);
+  const { rows } = await db.query("SELECT count(*)::int AS n FROM app.profiles WHERE is_bot");
+  assert.equal(rows[0].n, 30);
+  const board = await db.query("SELECT app.leaderboard() AS r");
+  const list = ledger.asObj(board.rows[0].r);
+  const bots = list.filter((r) => r.is_bot);
+  assert.equal(bots.length, 30);
+  assert.ok(bots.every((r) => r.display_name));
+  const enabled = await db.query("SELECT app.bots_are_enabled() AS e, app.set_bots_enabled(false) AS off");
+  assert.equal(!!enabled.rows[0].e, true);
+  const after = await db.query("SELECT app.bots_are_enabled() AS e");
+  assert.equal(!!after.rows[0].e, false);
+  await db.query("SELECT app.set_bots_enabled(true)");
+  const totals = await ledger.supplyTotals(db);
+  assert.equal(totals.ok, true);
+  assert.equal(Number(totals.minted_cents), 30 * 100000000);
+});

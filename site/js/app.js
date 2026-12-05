@@ -232,7 +232,7 @@
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (err) {
-      toast("这台浏览器没能写下 localStorage，刷新后记录会丢");
+      toast("这台浏览器没能保存试用记录，刷新后可能会丢");
     }
   }
 
@@ -304,7 +304,7 @@
     html += '<table class="admin-table"><thead><tr><th>#</th><th>账户</th><th class="num">权益</th><th class="num">盈亏</th><th class="num">持仓</th></tr></thead><tbody>';
     rows.forEach(function (r) {
       var name = esc(r.display_name || "匿名");
-      if (r.is_bot) name += ' <span class="mode-badge">机器人</span>';
+      if (r.is_bot) name += ' <span class="mode-badge">🤖 机器人</span>';
       var pnl = Number(r.pnl_cents || 0);
       var cls = pnl > 0 ? "up" : (pnl < 0 ? "down" : "");
       var sign = pnl > 0 ? "+" : "";
@@ -411,6 +411,34 @@
     var out = p(bj.getUTCMonth() + 1) + "-" + p(bj.getUTCDate()) + " " + p(bj.getUTCHours()) + ":" + p(bj.getUTCMinutes());
     if (withSec) out += ":" + p(bj.getUTCSeconds());
     return out;
+  }
+
+  function shortOrderNo(p) {
+    var id = String((p && p.id) || "");
+    if (!id) return "—";
+    if (/^\d+$/.test(id)) return "#" + id;
+    var compact = id.replace(/-/g, "");
+    return "#" + compact.slice(-6).toUpperCase();
+  }
+
+  function positionOpenedLabel(p) {
+    if (p && p.opened_at) {
+      var clock = formatBjClock(p.opened_at);
+      if (clock) return clock;
+    }
+    return (p && p.opened_on) || "";
+  }
+
+  function waitForPaint() {
+    return new Promise(function (resolve) {
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(function () {
+          requestAnimationFrame(function () { setTimeout(resolve, 80); });
+        });
+      } else {
+        setTimeout(resolve, 80);
+      }
+    });
   }
 
   function liveBadge(u, marketId) {
@@ -599,8 +627,16 @@
       rows.forEach(function (u, i) { html += stockRow(u, '<span class="rank">' + (i + 1) + "</span>"); });
       html += "</div>";
     }
-    var anyLive = list.some(function (u) { return u.price_kind === "live"; });
-    html += '<p class="muted hint">' + (anyLive ? "盘中按最新价对比昨日收盘" : "按最近一次收盘对比前一日收盘") + "。点一下直接下单。</p></section>";
+    var notes = [];
+    var seen = {};
+    (list || []).forEach(function (u) {
+      if (!u || !u.market || seen[u.market]) return;
+      seen[u.market] = true;
+      var title = (marketMeta(u.market) && marketMeta(u.market).title) || u.market;
+      if (marketOpenFor(u, u.market)) notes.push(title + "盘中按最新价对比昨日收盘");
+      else notes.push(title + " " + closePriceLabel(u) + "，对比前一交易日收盘");
+    });
+    html += '<p class="muted hint">' + esc(notes.length ? notes.join("；") + "。点一下直接下单。" : "点一下直接下单。") + "</p></section>";
     return html;
   }
 
@@ -877,7 +913,8 @@
         await livePlace(p);
         return;
       }
-      if (btn) btn.textContent = "正在下单…";
+      if (btn) { btn.disabled = true; btn.textContent = "正在下单…"; }
+      await waitForPaint();
       var result = T.openPosition(state, {
         symbol: p.underlying.symbol,
         name: p.underlying.name,
@@ -923,7 +960,7 @@
         ? "<h3>账户</h3><p>登录后，余额和持仓记在统一账本。到期由系统自动结算。本机试用不会写进总账。</p>"
         : "<h3>测试</h3><p>试用模式下，持仓里的「模拟快进」可以不等到期，假设股价涨跌 0 / ±5% / ±10% 立刻结算，看增发和销毁怎么走。登录后的真实仓位不会出现这个按钮。</p>")
       + '<p class="muted">模拟游戏，虚拟币，不涉及真钱。'
-      + (isLive() ? "你现在用的是登录账户。" : "试用存档只在这台手机浏览器的 localStorage 里。")
+      + (isLive() ? "你现在用的是登录账户。" : "试用存档只保存在这台手机的浏览器里。")
       + "</p>"
       + "</section>";
   }
@@ -937,7 +974,7 @@
     var mtm = spot && sigma > 0 ? T.markCents(p, spot, sigma, today) : null;
     var html = '<article class="card pos-open" data-symbol="' + esc(p.symbol) + '" data-pos="' + esc(p.id) + '">';
     html += '<div class="pos-title">' + esc(p.name) + " · " + sideLabel(p.side) + " · " + p.tenor + "天</div>";
-    html += '<div class="meta">' + esc(p.symbol) + " · 开仓 " + esc(p.opened_on) + "</div>";
+    html += '<div class="meta">' + esc(p.symbol) + " · 开仓 " + esc(positionOpenedLabel(p)) + " · 单号 " + esc(shortOrderNo(p)) + "</div>";
     html += '<div class="kv">'
       + "<div><span class=\"k\">名义</span><b>" + coins(p.notional_cents) + "</b></div>"
       + "<div><span class=\"k\">权利金</span><b>" + coins(p.premium_cents) + "</b></div>"
@@ -1063,7 +1100,7 @@
       + '<div class="k">可用余额</div>'
       + '<div class="nav-hero">' + coins(state.client_cents) + "</div>"
       + "<p>这是本机试用，不计入统一账本。起始给你 1,000,000 枚虚拟太空币。</p>"
-      + '<p class="muted">余额、持仓、增发和销毁都写在这台手机浏览器的 localStorage 里。清掉浏览器数据或换一台手机，记录就没了。</p>'
+      + '<p class="muted">余额、持仓、增发和销毁只保存在这台手机的浏览器里。清掉浏览器数据或换一台手机，记录就没了。</p>'
       + "</section>"
       + renderLedgerPreview(20)
       + '<section class="card" style="margin-top:12px">'
@@ -1194,7 +1231,7 @@
       state.events.forEach(function (ev) { html += renderEvent(ev); });
     }
     html += "</section>";
-    html += '<p class="muted hint">这些记录只在本机 localStorage，试用账不会上传。</p>';
+    html += '<p class="muted hint">这些记录只保存在这台手机的浏览器里，试用账不会上传。</p>';
     if (apiOn()) html += renderBoard();
     return html;
   }
@@ -1490,7 +1527,7 @@
   function askReset() {
     openSheet(
       "重置模拟",
-      "<p>钱包、持仓、流通量、累计增发销毁和流水都会回到起点。</p><p>本机 localStorage 里的这份存档会被清掉。</p>",
+      "<p>钱包、持仓、流通量、累计增发销毁和流水都会回到起点。</p><p>这份只保存在这台手机浏览器里的存档会被清掉。</p>",
       "确认重置",
       function () {
         state = freshState("重置模拟 · 钱包回到 1,000,000 枚");
@@ -1627,9 +1664,9 @@
     if (route.view === "order") fillBill();
     if (route.view === "positions") {
       document.querySelectorAll(".pos-open[data-pos]").forEach(function (el) {
-        var id = Number(el.getAttribute("data-pos"));
+        var id = String(el.getAttribute("data-pos") || "");
         var pos = null;
-        state.positions.forEach(function (p) { if (p.id === id) pos = p; });
+        state.positions.forEach(function (p) { if (String(p.id) === id) pos = p; });
         if (!pos) return;
         var u = underlyingBySymbol(pos.symbol);
         var spot = u && u.price > 0 ? u.price : null;
