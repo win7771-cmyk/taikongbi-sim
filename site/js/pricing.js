@@ -14,6 +14,7 @@
   }
   root.TKB = api;
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  var HOLIDAYS = typeof TKB_HOLIDAYS !== "undefined" ? TKB_HOLIDAYS : (typeof require !== "undefined" ? require("./holidays.js") : { CN: {}, HK: {}, US: {} });
   var FEE_RATE = 0.002;
   var PREMIUM_COEFF = 0.4;
   var MARGIN = 1.08;
@@ -243,7 +244,7 @@
   /**
    * One place for every market's trading hours. Minutes are local wall-clock
    * minutes in that market's zone; `week` maps weekday (0 = Sunday) to sessions.
-   * Holidays are not modelled.
+   * Holidays and half-days live in TKB_HOLIDAYS (site/data/holidays.json).
    *
    * US_24H: US equities move to 23/5 trading (Nasdaq, NYSE Arca, Cboe EDGX,
    * MEMX, 24X) from Sunday 2026-12-06 21:00 ET = 2026-12-07T02:00:00Z.
@@ -303,11 +304,48 @@
     return MARKET_CONFIG[marketId];
   }
 
+  function pad2(n) { return String(n).padStart(2, "0"); }
+
+  function ymdInOffset(date, offsetHours) {
+    var d = new Date(date.getTime() + offsetHours * 3600000);
+    return d.getUTCFullYear() + "-" + pad2(d.getUTCMonth() + 1) + "-" + pad2(d.getUTCDate());
+  }
+
+  function addLocalDays(ymd, days) {
+    var p = ymd.split("-");
+    var t = Date.UTC(+p[0], +p[1] - 1, +p[2] + days);
+    var d = new Date(t);
+    return d.getUTCFullYear() + "-" + pad2(d.getUTCMonth() + 1) + "-" + pad2(d.getUTCDate());
+  }
+
+  function closeMinutes(entry) {
+    if (!entry || !entry.close) return null;
+    var p = String(entry.close).split(":");
+    return +p[0] * 60 + +(p[1] || 0);
+  }
+
+  function holidayOn(marketId, ymd) {
+    var book = (HOLIDAYS && HOLIDAYS[marketId]) || {};
+    return book[ymd] || null;
+  }
+
+  function isFullHoliday(marketId, ymd) {
+    var h = holidayOn(marketId, ymd);
+    return !!(h && h.type === "closed");
+  }
+
+  function isTradingDay(marketId, ymd) {
+    var parts = ymd.split("-");
+    var dow = new Date(Date.UTC(+parts[0], +parts[1] - 1, +parts[2])).getUTCDay();
+    if (dow === 0 || dow === 6) return false;
+    return !isFullHoliday(marketId, ymd);
+  }
+
   /**
    * Trading status for CN / HK / US at `date` (a Date; defaults to now).
-   * Hours are shown in Beijing time. Holidays are not modelled.
+   * Hours and next-open times are shown in Beijing time.
    */
-  function marketSession(marketId, date) {
+  function sessionState(marketId, date, withNext) {
     var now = date || new Date();
     var cfg = sessionConfig(marketId, now);
     if (!cfg) return null;
@@ -325,13 +363,48 @@
       }
     }
     var wc = wallClock(now, offset);
-    var parts = cfg.week[wc.day] || [];
+    var ymd = ymdInOffset(now, offset);
+    var tomorrow = addLocalDays(ymd, 1);
+    var todayH = holidayOn(marketId, ymd);
+    var nextH = holidayOn(marketId, tomorrow);
+    var parts = (cfg.week[wc.day] || []).map(function (p) { return p.slice(); });
     var m = wc.minutes;
+    var holiday = todayH && todayH.type === "closed" ? todayH : null;
+    // 23/5: the 21:00-24:00 night session belongs to the next calendar day.
+    if (is24) {
+      var nightOk = isTradingDay(marketId, tomorrow);
+      if (todayH && todayH.type === "closed") {
+        parts = nightOk ? [[1260, 1440]] : [];
+        holiday = m < 1260 ? todayH : null;
+      } else {
+        if (todayH && todayH.type === "half") {
+          var midClose = closeMinutes(todayH);
+          var lateEnd = Math.min(1020, midClose === 780 ? 1020 : midClose); // early close 13:00 ET, late session to 17:00
+          parts = [];
+          if (m < 1200 || nightOk) {
+            if (lateEnd > 0) parts.push([0, lateEnd]);
+            if (nightOk) parts.push([1260, 1440]);
+          }
+        }
+        if (!nightOk) {
+          parts = parts.filter(function (p) { return p[0] < 1260; }).map(function (p) {
+            return [p[0], Math.min(p[1], 1260)];
+          }).filter(function (p) { return p[1] > p[0]; });
+        }
+      }
+    } else if (todayH && todayH.type === "closed") {
+      parts = [];
+    } else if (todayH && todayH.type === "half") {
+      var cut = closeMinutes(todayH);
+      parts = parts.map(function (p) { return [p[0], Math.min(p[1], cut)]; }).filter(function (p) { return p[1] > p[0]; });
+    }
+
     var status;
     var label;
     var phase = null;
     if (!parts.length) {
-      status = "weekend";
+      status = (todayH && todayH.type === "closed" && (m < 1260 || !is24)) ? "holiday" : "weekend";
+      if (is24 && todayH && todayH.type === "closed" && m < 1260) status = "holiday";
     } else if (m < parts[0][0]) {
       status = "pre";
     } else if (m >= parts[parts.length - 1][1]) {
@@ -342,23 +415,67 @@
         if (m >= parts[i][0] && m < parts[i][1]) status = "open";
       }
     }
+    if (todayH && todayH.type === "closed" && !(is24 && m >= 1260 && isTradingDay(marketId, tomorrow))) {
+      status = "holiday";
+      holiday = todayH;
+    }
     if (is24) {
-      // 23/5 labels: 盘前 / 盘中 / 盘后 / 夜盘 / 暂停 / 休市
       if (status === "open") {
-        cfg.phases.forEach(function (ph) { if (m >= ph[0] && m < ph[1]) phase = ph[2]; });
+        var phases = cfg.phases;
+        if (todayH && todayH.type === "half") {
+          var hc = closeMinutes(todayH);
+          phases = [[0, 240, "夜盘"], [240, 570, "盘前"], [570, hc, "盘中"], [hc, 1020, "盘后"], [1260, 1440, "夜盘"]];
+        }
+        phases.forEach(function (ph) { if (m >= ph[0] && m < ph[1]) phase = ph[2]; });
         label = phase;
-      } else if (status === "lunch" || (status === "closed" && wc.day >= 1 && wc.day <= 4)) {
-        status = "lunch";
-        label = "暂停";
+      } else if (status === "holiday") {
+        label = "休市 · " + todayH.name;
+      } else if (status === "lunch" || (status === "closed" && wc.day >= 1 && wc.day <= 4 && !(todayH && todayH.type === "half" && m >= closeMinutes(todayH)))) {
+        status = status === "holiday" ? status : "lunch";
+        if (status !== "holiday") label = "暂停";
+      } else if (todayH && todayH.type === "half" && m >= closeMinutes(todayH) && m < 1260) {
+        status = "closed";
+        label = "半日收盘 · " + todayH.name;
       } else {
         label = "休市";
       }
     } else {
-      var labels = { open: "交易中", lunch: cfg.gapLabel, pre: "未开盘", closed: "已收盘", weekend: "周末休市" };
+      var labels = { open: "交易中", lunch: cfg.gapLabel, pre: "未开盘", closed: "已收盘", weekend: "周末休市", holiday: "休市" };
       label = labels[status];
+      if (status === "holiday") label = "休市 · " + todayH.name;
+      else if (todayH && todayH.type === "half" && status === "closed") label = "半日收盘 · " + todayH.name;
     }
-    return { market: marketId, status: status, open: status === "open", label: label, phase: phase,
-      hours: hoursText, dst: dst, twentyThree: is24 };
+    var result = { market: marketId, status: status, open: status === "open", label: label, phase: phase,
+      hours: hoursText, dst: dst, twentyThree: is24, holiday: holiday || (todayH && todayH.type === "half" ? todayH : null) || null };
+    if (withNext !== false && !result.open) {
+      var nxt = nextOpenTime(marketId, now);
+      if (nxt) {
+        result.nextOpen = nxt.toISOString();
+        result.nextOpenLabel = "下一次开盘 " + formatBjFromDate(nxt) + " 北京时间";
+      }
+    }
+    return result;
+  }
+
+  function formatBjFromDate(date) {
+    var bj = new Date(date.getTime() + 8 * 3600000);
+    return pad2(bj.getUTCMonth() + 1) + "-" + pad2(bj.getUTCDate()) + " " + pad2(bj.getUTCHours()) + ":" + pad2(bj.getUTCMinutes());
+  }
+
+  function nextOpenTime(marketId, date) {
+    var t = new Date((date || new Date()).getTime());
+    t.setUTCSeconds(0, 0);
+    t = new Date(t.getTime() + 60000);
+    for (var n = 0; n < 60 * 24 * 16; n++) {
+      var s = sessionState(marketId, t, false);
+      if (s && s.open) return t;
+      t = new Date(t.getTime() + 60000);
+    }
+    return null;
+  }
+
+  function marketSession(marketId, date) {
+    return sessionState(marketId, date, true);
   }
 
   function createState() {
@@ -601,6 +718,9 @@
     US_24H: US_24H,
     MARKET_CONFIG: MARKET_CONFIG,
     us24hActive: us24hActive,
+    holidayOn: holidayOn,
+    nextOpenTime: nextOpenTime,
+    isTradingDay: isTradingDay,
     marketSession: marketSession,
   };
 });

@@ -282,6 +282,49 @@ SESSION_CLOSE = {
 }
 
 
+def _holidays():
+    import json
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "site" / "data" / "holidays.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+HOLIDAYS = _holidays()
+
+
+def holiday_on(market: str, ymd: str):
+    return (HOLIDAYS.get(market) or {}).get(ymd)
+
+
+def is_full_holiday(market: str, ymd: str) -> bool:
+    h = holiday_on(market, ymd)
+    return bool(h and h.get("type") == "closed")
+
+
+def is_trading_day(market: str, ymd: str) -> bool:
+    from datetime import datetime
+
+    dow = datetime.strptime(ymd, "%Y-%m-%d").weekday()  # Mon=0
+    if dow >= 5:
+        return False
+    return not is_full_holiday(market, ymd)
+
+
+def _add_days(ymd: str, days: int) -> str:
+    from datetime import datetime, timedelta
+
+    return (datetime.strptime(ymd, "%Y-%m-%d") + timedelta(days=days)).strftime("%Y-%m-%d")
+
+
+def early_close_minutes(market: str, ymd: str):
+    h = holiday_on(market, ymd)
+    if not h or h.get("type") != "half" or not h.get("close"):
+        return None
+    hh, mm = h["close"].split(":")
+    return int(hh) * 60 + int(mm)
+
+
 def us_24h_active(now_utc) -> bool:
     from datetime import datetime, timezone
 
@@ -290,7 +333,12 @@ def us_24h_active(now_utc) -> bool:
 
 
 def us_extended_open(now_utc) -> bool:
-    """True inside the US 23/5 window (any of 夜盘/盘前/盘中/盘后) once it is active."""
+    """True inside the US 23/5 window (any of 夜盘/盘前/盘中/盘后) once it is active.
+
+    Full holidays are closed until 21:00 ET, when the next day's night session may
+    start if that next day is a trading day. Half days end the core session at
+    13:00 ET, with a late session to 17:00 ET (NYSE early-close rule).
+    """
     from zoneinfo import ZoneInfo
 
     if not us_24h_active(now_utc):
@@ -298,14 +346,31 @@ def us_extended_open(now_utc) -> bool:
     et = now_utc.astimezone(ZoneInfo("America/New_York"))
     m = et.hour * 60 + et.minute
     wd = et.weekday()  # Mon=0 .. Sun=6
+    ymd = et.strftime("%Y-%m-%d")
+    tomorrow = _add_days(ymd, 1)
+    night_ok = is_trading_day("US", tomorrow)
+    today_closed = is_full_holiday("US", ymd)
+    half = early_close_minutes("US", ymd)
+
+    if today_closed:
+        return night_ok and m >= 21 * 60
     if wd == 5:
         return False
     if wd == 6:
-        return m >= 21 * 60
+        return night_ok and m >= 21 * 60
     if 20 * 60 <= m < 21 * 60:
         return False
     if wd == 4 and m >= 20 * 60:
         return False
+    if half is not None:
+        late_end = 17 * 60  # 17:00 ET late session on early-close days
+        if m >= late_end and m < 21 * 60:
+            return False
+        if m >= 21 * 60:
+            return night_ok
+        return True
+    if m >= 21 * 60:
+        return night_ok
     return True
 
 
@@ -323,22 +388,28 @@ def us_refresh_due(now_utc, grace_minutes: int = 20) -> bool:
 
 
 def session_info(market: str, now_utc) -> dict:
-    """Local trading date and whether today's session is still running or done.
+    """Local trading date and whether today's regular session is still running or done.
 
-    Holidays are not modelled; weekends are. `now_utc` is an aware datetime.
+    Weekends, official holidays and half-days are honoured. `now_utc` is aware.
     """
     from zoneinfo import ZoneInfo
 
     zone, ch, cm, oh, om = SESSION_CLOSE[market]
     local = now_utc.astimezone(ZoneInfo(zone))
+    ymd = local.strftime("%Y-%m-%d")
     minutes = local.hour * 60 + local.minute
     weekday = local.weekday() < 5
-    opened = weekday and minutes >= oh * 60 + om
-    closed = (not weekday) or minutes >= ch * 60 + cm
+    half = early_close_minutes(market, ymd)
+    if half is not None:
+        ch, cm = divmod(half, 60)
+    holiday = is_full_holiday(market, ymd)
+    opened = weekday and (not holiday) and minutes >= oh * 60 + om
+    closed = (not weekday) or holiday or minutes >= ch * 60 + cm
     return {
-        "local_date": local.strftime("%Y-%m-%d"),
+        "local_date": ymd,
         "in_session": opened and not closed,
         "closed_for_day": closed,
+        "holiday": holiday_on(market, ymd),
     }
 
 
