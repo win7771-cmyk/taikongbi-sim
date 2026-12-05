@@ -73,7 +73,12 @@
     }
     supabaseReady = import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm").then(function (mod) {
       supabaseClient = mod.createClient(supabaseUrl(), supabaseAnonKey(), {
-        auth: { persistSession: true, storageKey: "taikongbi-sim-sb-v1", autoRefreshToken: true },
+        auth: {
+          persistSession: true,
+          detectSessionInUrl: true,
+          storageKey: "taikongbi-sim-sb-v1",
+          autoRefreshToken: true,
+        },
       });
       return supabaseClient;
     });
@@ -113,7 +118,10 @@
       return loadSupabase().then(function (sb) {
         return sb.auth.signInWithOtp({
           email: email,
-          options: { shouldCreateUser: true },
+          options: {
+            shouldCreateUser: true,
+            emailRedirectTo: "https://win7771-cmyk.github.io/taikongbi-sim/",
+          },
         }).then(function (out) {
           if (out.error) return { status: 400, json: { ok: false, error: out.error.message || "发送验证码失败" } };
           return { status: 200, json: { ok: true, email: email, message: "验证码已发送，请查收邮箱。" } };
@@ -126,12 +134,19 @@
   function verifyOtp(email, code) {
     if (supabaseOn()) {
       return loadSupabase().then(function (sb) {
-        return sb.auth.verifyOtp({ email: email, token: code, type: "email" }).then(function (out) {
-          if (out.error) return { status: 400, json: { ok: false, error: out.error.message || "验证码不正确" } };
-          var session = out.data && out.data.session;
-          if (session && session.access_token) setToken(session.access_token);
-          return { status: 200, json: { ok: true, token: session && session.access_token } };
-        });
+        var types = ["email", "signup", "magiclink"];
+        function tryType(i) {
+          return sb.auth.verifyOtp({ email: email, token: code, type: types[i] }).then(function (out) {
+            if (out.error) {
+              if (i < types.length - 1) return tryType(i + 1);
+              return { status: 400, json: { ok: false, error: out.error.message || "验证码不正确" } };
+            }
+            var session = out.data && out.data.session;
+            if (session && session.access_token) setToken(session.access_token);
+            return { status: 200, json: { ok: true, token: session && session.access_token } };
+          });
+        }
+        return tryType(0);
       });
     }
     return request("/auth/otp/verify", { method: "POST", body: { email: email, code: code }, token: "" }).then(function (res) {
