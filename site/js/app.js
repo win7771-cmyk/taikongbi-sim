@@ -281,7 +281,30 @@
   function sessionChip(id) {
     var s = T.marketSession(id, new Date());
     if (!s) return "";
-    return '<span class="status ' + (s.open ? "status-open" : "status-closed") + '"><i></i>' + esc(s.label) + "</span>";
+    return '<span class="status ' + (s.open ? "status-open" : "status-closed") + '"><i></i>' + esc(s.label) + "</span>"
+      + (s.nextOpenLabel ? '<small class="next-open">' + esc(s.nextOpenLabel) + "</small>" : "");
+  }
+
+  function feedNotice(marketId) {
+    if (!market) return "";
+    var openId = marketId;
+    if (!openId) {
+      var found = MARKETS.find(function (m) { var s = T.marketSession(m.id, new Date()); return s && s.open; });
+      openId = found && found.id;
+    }
+    if (!openId) return "";
+    var sess = T.marketSession(openId, new Date());
+    if (!sess || !sess.open) return "";
+    var liveOk = market.underlyings && market.underlyings.some(function (u) { return u.market === openId && u.live && !liveCtl.fails; });
+    if (liveOk) return "";
+    var failed = liveCtl.fails >= 3;
+    var stamp = market.market_updated_at && market.market_updated_at[openId] ? market.market_updated_at[openId] : market.updated_at;
+    var ageMin = stamp ? (Date.now() - new Date(stamp).getTime()) / 60000 : Infinity;
+    var staleLimit = openId === "US" ? 40 : 360;
+    if (!failed && !(ageMin > staleLimit)) return "";
+    var when = stamp ? formatBjClock(stamp, true) : "未知时间";
+    var why = failed ? "实时行情暂时连不上" : "实时行情未更新";
+    return '<p class="feed-note" role="status">' + why + "，正在用 " + esc(when) + " 的快照。</p>";
   }
 
   // ---------- home ----------
@@ -416,7 +439,7 @@
         + sessionChip(m.id) + "</button>";
     });
     html += "</div>";
-    html += renderWalletSummary();
+    html += feedNotice() + renderWalletSummary();
     html += renderMovers(market.underlyings, 5, "今日热门");
     html += '<p class="oneliner">权利金 ≈ 名义 × 0.4 × σ × √(天数/365) × 1.08，手续费 0.2%，到期按收盘价结算。'
       + '<button type="button" class="link" data-action="goto" data-value="guide">玩法说明 ›</button></p>';
@@ -477,9 +500,11 @@
     var s = T.marketSession(m.id, new Date());
     var html = '<div class="pagebar"><button type="button" class="back" data-action="goto" data-value="">‹ 首页</button><h1>' + m.title + " · " + m.sub + "</h1></div>";
     html += '<section class="hours"><div><small>交易时间（北京时间）</small><b>' + esc(s.hours) + "</b></div>"
-      + '<span class="status ' + (s.open ? "status-open" : "status-closed") + '"><i></i>' + esc(m.title + s.label) + "</span></section>";
+      + '<div class="hours-status"><span class="status ' + (s.open ? "status-open" : "status-closed") + '"><i></i>' + esc(m.title + s.label) + "</span>"
+      + (s.nextOpenLabel ? '<small class="next-open">' + esc(s.nextOpenLabel) + "</small>" : "") + "</div></section>";
     html += '<div class="stamp"><span id="market-stamp">' + marketStamp(list, m.id) + '</span><button type="button" class="link" data-action="reload-market">刷新</button></div>';
-    html += '<p class="muted hint">不含节假日。模拟盘任何时间都能下单，行权价 = 下单时的最新价'
+    html += feedNotice(m.id);
+    html += '<p class="muted hint">节假日已计入上方状态。模拟盘任何时间都能下单，行权价 = 下单时的最新价'
       + (m.id === "HK" ? "（港股免费行情大约晚 15 分钟）" : "（页面打开时约每 4 秒更新）") + "。</p>";
     html += renderMovers(list, 3, m.title + "涨跌榜");
     if (m.id === "US") {
@@ -654,7 +679,7 @@
       + "<h3>到期赚多少</h3><p>看涨赔付 = 名义 × max(结算价 / 行权价 − 1, 0)；看跌赔付 = 名义 × max(1 − 结算价 / 行权价, 0)。最大亏损就是合计支付（权利金 + 手续费）。</p>"
       + "<h3>增发和销毁</h3><p>你净赚（赔付 − 权利金 &gt; 0），系统增发同样数量的太空币给你；你净亏，就把亏掉的销毁。手续费始终另外销毁。</p>"
       + "<h3>太空币计价</h3><p>股价 1:1 记为太空币，不换汇：茅台 1000 元 = 1000 太空币，腾讯 700 港元 = 700 太空币，英伟达 500 美元 = 500 太空币。</p>"
-      + "<h3>交易时间（北京时间）</h3><p>A股 9:30–11:30、13:00–15:00；港股 9:30–12:00、13:00–16:00；美股 21:30–次日04:00（夏令时）/ 22:30–次日05:00（冬令时）。周末休市，节假日不单独标出。</p>"
+      + "<h3>交易时间（北京时间）</h3><p>A股 9:30–11:30、13:00–15:00；港股 9:30–12:00、13:00–16:00；美股 21:30–次日04:00（夏令时）/ 22:30–次日05:00（冬令时）。周末休市。已按上交所、港交所、纽交所公布的 2026–2027 年休市和半日市安排显示（A股 2027 年官方日历尚未发布）。</p>"
       + "<h3>行情</h3><p>页面打开时，浏览器直接向腾讯行情约每 4 秒取一次最新价（只更新价格和涨跌幅；波动率仍用快照）。港股免费行情大约晚 15 分钟。取不到时退回快照。"
       + " 快照更新 " + esc(market ? formatUpdated(market.updated_at) : "—") + (marketFromCache ? " · 本机缓存" : "")
       + '。</p><button type="button" class="ghost" data-action="reload-market">刷新快照</button>'
@@ -1151,8 +1176,17 @@
     TKB_LIVE.fetchQuotes(list).then(function (ticks) {
       liveCtl.fails = 0;
       if (applyTicks(ticks)) patchVisibleQuotes();
+      var note = document.querySelector(".feed-note");
+      if (note && !feedNotice(route.view === "market" ? route.market : null)) note.remove();
     }).catch(function () {
       liveCtl.fails += 1;
+      if (liveCtl.fails >= 3) {
+        var html = feedNotice(route.view === "market" ? route.market : null);
+        var host = document.querySelector(".stamp") || document.querySelector(".entries");
+        if (html && host && !document.querySelector(".feed-note")) {
+          host.insertAdjacentHTML("afterend", html);
+        }
+      }
     }).then(function () {
       liveCtl.inflight = false;
       scheduleLive(pollDelay(list));
