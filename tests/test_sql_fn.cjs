@@ -109,7 +109,7 @@ test("leaderboard and admin overview after two signups", async () => {
   const overview = (await db.query("SELECT app.admin_overview() AS r")).rows[0].r;
   const data = ledger.asObj(overview);
   assert.equal((data.clients || []).length, 2);
-  assert.equal(Number(data.totals.issued_cents), ledger.SIGNUP_CENTS * 2);
+  assert.equal(Number(data.totals.issued_cents), 1000000000000);
 });
 
 test("SQL market_is_open follows cash hours, weekends and holidays", async () => {
@@ -159,7 +159,9 @@ test("SQL ensure_bots creates 300 marked bot accounts without minting twice", as
   await db.query("SELECT app.set_bots_enabled(true)");
   const totals = await ledger.supplyTotals(db);
   assert.equal(totals.ok, true);
-  assert.equal(Number(totals.minted_cents), 300 * 100000000);
+  assert.equal(Number(totals.issued_cents), 1000000000000);
+  assert.equal(Number(totals.treasury_cents), 1000000000000 - 300 * 100000000);
+  assert.equal(!!totals.ok, true);
 });
 
 test("SQL bot_runtime pages the roster and leaderboard has combined and group ranks", async () => {
@@ -186,4 +188,28 @@ test("SQL bot_runtime pages the roster and leaderboard has combined and group ra
   assert.equal(bots.length, 300);
   assert.equal(Number(bots[0].group_place), 1);
   assert.equal(Number(bots[299].group_place), 300);
+});
+
+test("fixed issuance stays 10 billion and the treasury cannot go negative", async () => {
+  const db = await freshDb();
+  const a = await ledger.ensureUser(db, { email: "cap@example.com" });
+  const totals = await ledger.supplyTotals(db);
+  assert.equal(totals.issued_cents, 1000000000000);
+  assert.equal(totals.ok, true);
+  assert.ok(totals.treasury_cents >= 0);
+  // Debiting more than the treasury has must fail and leave balances unchanged.
+  const before = await db.query("SELECT balance_cents FROM app.accounts WHERE user_id = app.treasury_user_id()");
+  const treasuryBefore = Number(before.rows[0].balance_cents);
+  await assert.rejects(
+    () => db.query(
+      "UPDATE app.accounts SET balance_cents = balance_cents - $1 WHERE user_id = app.treasury_user_id()",
+      [treasuryBefore + 1]
+    ),
+    /check|violat|不足|负/i
+  );
+  const after = await db.query("SELECT balance_cents FROM app.accounts WHERE user_id = app.treasury_user_id()");
+  assert.equal(Number(after.rows[0].balance_cents), treasuryBefore);
+  assert.equal(!!(await db.query("SELECT app.supply_identity_ok() AS ok")).rows[0].ok, true);
+  const board = ledger.asObj((await db.query("SELECT app.leaderboard() AS r")).rows[0].r);
+  assert.ok(board.every((row) => row.display_name !== "系统库存"));
 });
