@@ -770,3 +770,26 @@ main.has-dock { padding-bottom: calc(var(--nav-pad) + 110px); }
   margin: 10px 0 0;
   text-align: center;
 }
+
+.board-tabs { margin: 0 0 10px; width: 100%; }
+.board-tabs button { flex: 1; min-width: 0; }
+.board-rank-note { margin: 0 0 10px; line-height: 1.55; }
+.board-count { margin: 0 0 8px; font-size: 12px; }
+.board-me {
+  border: 1px solid rgba(226, 182, 87, 0.45);
+  background: rgba(226, 182, 87, 0.08);
+  border-radius: 14px;
+  padding: 12px 14px;
+  margin: 0 0 12px;
+}
+.board-me .k { font-size: 12px; color: var(--muted); }
+.board-me-rank {
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--gold-2);
+  font-variant-numeric: tabular-nums;
+  margin-top: 2px;
+}
+.board-me p { margin: 6px 0 0; color: var(--paper); }
+.admin-table tr.is-me { background: rgba(226, 182, 87, 0.12); }
+.admin-table tr.is-me td:first-child { font-weight: 800; color: var(--gold-2); }

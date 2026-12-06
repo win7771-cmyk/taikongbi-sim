@@ -123,7 +123,7 @@ python3 -m http.server 8765 --directory site
 
 免费云项目 `taikongbi-sim`（ref `husewqguvmiojyhxhtti`）已经建好，但密钥还没有接入，暂时不要部署。
 
-「总览」里有比赛排行榜。30 个比赛机器人由 Supabase 内的 `app.ensure_bots()` 开户，并通过 `pg_cron` 任务 `taikongbi-bots`（每 30 分钟）在各市场交易时段下单，排行榜标「🤖 机器人」。关掉：`SELECT app.set_bots_enabled(false);`。`scripts/bots/` 仍可本地 dry-run 查看计划。
+「总览」里有比赛排行榜，真人和机器人排在同一张总榜上，可用「全部 / 真人 / 机器人」筛选；登录后会在榜顶看到自己的总榜名次。300 个比赛机器人由 Supabase 内的 `app.ensure_bots()` 开户，并通过 `pg_cron` 任务 `taikongbi-bots`（每 30 分钟，每轮约 30 个轮换）在各市场交易时段下单，排行榜标「🤖 机器人」。关掉：`SELECT app.set_bots_enabled(false);`。`scripts/bots/` 仍可本地 dry-run 查看计划。
 
 统一账本本地测试：
 

@@ -15,6 +15,7 @@
   var session = null;
   var adminData = null;
   var boardData = null;
+  var boardFilter = "all";
   var authStep = null;
   var sessionPending = false;
   var otpSentAt = 0;
@@ -286,12 +287,52 @@
     }).catch(function () { /* keep last board */ });
   }
 
+  function myBoardId() {
+    if (!isLive() || !session || !session.me || !session.me.profile) return null;
+    return session.me.profile.id || null;
+  }
+
+  function boardRowsForTab(tab) {
+    var list = boardData || [];
+    if (tab === "human") return list.filter(function (r) { return !r.is_bot; });
+    if (tab === "bot") return list.filter(function (r) { return !!r.is_bot; });
+    return list.slice();
+  }
+
+  function boardRank(row, tab) {
+    if (!row) return null;
+    if (tab === "human" || tab === "bot") return Number(row.group_place || 0) || null;
+    return Number(row.place || row.rank || 0) || null;
+  }
+
+  function findMyBoardRow() {
+    var id = myBoardId();
+    if (!id || !boardData) return null;
+    var found = null;
+    boardData.forEach(function (r) {
+      if (String(r.id) === String(id)) found = r;
+    });
+    return found;
+  }
+
   function renderBoard(opts) {
     if (!apiOn()) return "";
     var options = opts || {};
     var limit = options.limit || 0;
+    var tab = boardFilter === "human" || boardFilter === "bot" ? boardFilter : "all";
     var html = '<h2 class="section">比赛排行榜</h2><section class="card">';
-    html += '<p class="muted">按账户权益（可用余额 + 托管权利金）排序。机器人选手会标明「机器人」。真实邮箱只显示掩码。</p>';
+    html += '<div class="seg2 board-tabs" role="tablist" aria-label="排行榜分类">';
+    [["all", "全部"], ["human", "真人"], ["bot", "机器人"]].forEach(function (item) {
+      html += '<button type="button" role="tab" class="' + (tab === item[0] ? "on" : "") + '" data-action="board-filter" data-value="' + item[0] + '" aria-selected="' + (tab === item[0] ? "true" : "false") + '">' + item[1] + "</button>";
+    });
+    html += "</div>";
+    if (tab === "all") {
+      html += '<p class="muted board-rank-note">真人和机器人排在同一张总榜上，按账户权益（可用余额 + 托管权利金）排序。下面的名次是总榜名次。</p>';
+    } else if (tab === "human") {
+      html += '<p class="muted board-rank-note">只看真人选手。下面的名次是真人里的名次。</p>';
+    } else {
+      html += '<p class="muted board-rank-note">只看机器人选手。下面的名次是机器人里的名次。机器人会标明「机器人」。</p>';
+    }
     if (boardData == null) {
       html += '<p class="empty">排行榜加载中…</p></section>';
       return html;
@@ -300,21 +341,55 @@
       html += '<p class="empty">还没有上榜的账户。登录后会进入统一账本的比赛。</p></section>';
       return html;
     }
-    var rows = limit ? boardData.slice(0, limit) : boardData;
-    html += '<table class="admin-table"><thead><tr><th>#</th><th>账户</th><th class="num">权益</th><th class="num">盈亏</th><th class="num">持仓</th></tr></thead><tbody>';
-    rows.forEach(function (r) {
+    var mine = findMyBoardRow();
+    if (isLive() && mine) {
+      var totalRank = boardRank(mine, "all");
+      var groupRank = boardRank(mine, mine.is_bot ? "bot" : "human");
+      var groupWord = mine.is_bot ? "机器人" : "真人";
+      html += '<div class="board-me">';
+      html += '<div class="k">你的名次</div>';
+      html += '<div class="board-me-rank">总榜第 ' + esc(totalRank) + " 名</div>";
+      if (groupRank) html += "<p>" + groupWord + "里第 " + esc(groupRank) + " 名 · 权益 " + formatCoins(mine.equity_cents) + "</p>";
+      html += "</div>";
+    } else if (isLive() && !mine) {
+      html += '<div class="board-me"><p>你已登录，但还没出现在这张榜上。</p></div>';
+    }
+    var filtered = boardRowsForTab(tab);
+    var humans = boardRowsForTab("human").length;
+    var bots = boardRowsForTab("bot").length;
+    html += '<p class="muted board-count">一共 ' + boardData.length + " 名 · 真人 " + humans + " · 机器人 " + bots;
+    if (tab !== "all") html += " · 正在看 " + filtered.length + " 名";
+    html += "</p>";
+    if (!filtered.length) {
+      html += '<p class="empty">这一类里暂时还没有选手。</p></section>';
+      return html;
+    }
+    var myId = mine && mine.id;
+    var rows = filtered.filter(function (r) { return !(myId && String(r.id) === String(myId)); });
+    if (limit) rows = rows.slice(0, limit);
+    var rankHead = tab === "human" ? "真人名次" : (tab === "bot" ? "机器人名次" : "总榜");
+    html += '<table class="admin-table"><thead><tr><th>' + rankHead + '</th><th>账户</th><th class="num">权益</th><th class="num">盈亏</th><th class="num">持仓</th></tr></thead><tbody>';
+    function renderRow(r, forceMe) {
       var name = esc(r.display_name || "匿名");
       if (r.is_bot) name += ' <span class="mode-badge">🤖 机器人</span>';
+      if (forceMe) name = "你 · " + name;
       var pnl = Number(r.pnl_cents || 0);
       var cls = pnl > 0 ? "up" : (pnl < 0 ? "down" : "");
       var sign = pnl > 0 ? "+" : "";
-      html += "<tr><td>" + esc(r.place || r.rank) + "</td><td>" + name + "</td><td class=\"num\">"
+      var trClass = forceMe || (myId && String(r.id) === String(myId)) ? ' class="is-me"' : "";
+      return "<tr" + trClass + "><td>" + esc(boardRank(r, tab) || r.place || "—") + "</td><td>" + name + "</td><td class=\"num\">"
         + formatCoins(r.equity_cents) + "</td><td class=\"num " + cls + "\">"
         + sign + formatCoins(pnl) + "</td><td class=\"num\">" + esc(r.open_positions) + "</td></tr>";
-    });
+    }
+    if (mine && (tab === "all" || (tab === "bot" && mine.is_bot) || (tab === "human" && !mine.is_bot))) {
+      html += renderRow(mine, true);
+    }
+    rows.forEach(function (r) { html += renderRow(r, false); });
     html += "</tbody></table>";
     if (options.linkToDash) {
       html += '<p class="board-more"><button type="button" class="ghost" data-action="goto" data-value="dash">查看全部排行榜</button></p>';
+    } else if (limit && filtered.length > rows.length + (mine ? 1 : 0)) {
+      html += '<p class="muted hint">上面先列出一部分，完整榜请在这一页向下看，或点「查看全部排行榜」。</p>';
     }
     html += "</section>";
     return html;
@@ -1802,6 +1877,11 @@
     if (action === "submit-order") { placeOrder(); return; }
     if (action === "movers") {
       moversDir = value === "down" ? "down" : "up";
+      render();
+      return;
+    }
+    if (action === "board-filter") {
+      boardFilter = value === "human" || value === "bot" ? value : "all";
       render();
       return;
     }
