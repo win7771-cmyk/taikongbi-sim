@@ -20,3 +20,6 @@ verify_jwt = false
 
 [functions.run_bots]
 verify_jwt = false
+
+[functions.close_position]
+verify_jwt = true
