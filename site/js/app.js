@@ -416,6 +416,33 @@
     return null;
   }
 
+  // ---------- universe helpers ----------
+  var U = window.TKB_UNIVERSE;
+  var MARKET_PAGE = 20;
+  var SEARCH_LIMIT = 50;
+  var marketShown = {};
+  var marketQuery = {};
+
+  function tradableList(marketId) {
+    if (!market || !market.underlyings) return [];
+    return U ? U.tradable(market.underlyings, marketId) : market.underlyings.filter(function (u) { return !marketId || u.market === marketId; });
+  }
+
+  function hotList(marketId, n) {
+    if (!market || !market.underlyings) return [];
+    return U ? U.hot(market.underlyings, marketId, n || 40) : tradableList(marketId);
+  }
+
+  function searchList(query, marketId) {
+    if (!market || !market.underlyings) return [];
+    if (U) return U.search(market.underlyings, query, marketId, T.matchesQuery);
+    return T.filterUnderlyings(market.underlyings, query, marketId || "ALL");
+  }
+
+  function countText(n) {
+    return Number(n || 0).toLocaleString("en-US");
+  }
+
   function parseNotional(text) {
     var cleaned = String(text == null ? "" : text).replace(/,/g, "").trim();
     if (!cleaned) return null;
@@ -612,7 +639,7 @@
     var updated = market ? formatUpdated(market.updated_at) : "加载中";
     var notice = market && market.notice ? market.notice : "股价 1:1 记为太空币，不换汇 · 行情更新 " + updated;
     return [
-      { cls: "s1", title: "太空币期权模拟盘", text: "虚拟币，不涉及真钱。45 只 A股 / 港股 / 美股个股的平值期权。" },
+      { cls: "s1", title: "太空币期权模拟盘", text: "虚拟币，不涉及真钱。" + (market ? countText(tradableList().length) + " 只" : "") + " A股 / 港股 / 美股股票和指数基金的平值期权，搜名称、代码或拼音首字母都能找到。" },
       { cls: "s2", title: "一句话玩法", text: "选股票 → 选看涨/看跌和 15/30 天 → 输入名义本金 → 支付。最多亏掉支付的钱。" },
       { cls: "s3", title: "公告", text: notice },
     ];
@@ -652,7 +679,7 @@
   function renderSearchBox() {
     return '<div class="search-wrap home-search"><input id="home-search" class="stock-search" type="search" enterkeyhint="search"'
       + ' autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"'
-      + ' placeholder="搜全部 45 只：茅台 / 700 / PDD" value="' + esc(homeQuery) + '" aria-label="搜索股票">'
+      + ' placeholder="搜全部 ' + (market ? countText(tradableList().length) + " 只" : "股票") + '：茅台 / gzmt / 700 / PDD" value="' + esc(homeQuery) + '" aria-label="搜索股票">'
       + (homeQuery ? '<button type="button" class="search-clear" data-action="clear-search" aria-label="清空">×</button>' : "")
       + "</div>";
   }
@@ -666,12 +693,15 @@
   }
 
   function renderSearchResults() {
-    var items = T.filterUnderlyings(market.underlyings, homeQuery, "ALL");
+    var items = searchList(homeQuery, "ALL");
     if (!items.length) {
-      return '<section class="card empty">没有找到「' + esc(homeQuery) + "」。试试名称里的一个字、代码里的几位数字，或英文名。</section>";
+      return '<section class="card empty">没有找到「' + esc(homeQuery) + "」。试试名称里的一个字、代码里的几位数字、拼音首字母（如 gzmt）或英文代码。</section>";
     }
-    var html = '<div class="list-head">找到 ' + items.length + " 只 · 点一下直接下单</div><div class=\"rows\">";
-    items.forEach(function (u) { html += stockRow(u); });
+    var shown = items.slice(0, SEARCH_LIMIT);
+    var html = '<div class="list-head">找到 ' + countText(items.length) + " 只"
+      + (items.length > shown.length ? "，先显示成交最活跃的 " + shown.length + " 只，输入更多字可缩小范围" : "")
+      + " · 点一下直接下单</div><div class=\"rows\">";
+    shown.forEach(function (u) { html += stockRow(u); });
     return html + "</div>";
   }
 
@@ -739,16 +769,16 @@
     html += '<div id="home-body"' + (homeQuery ? " hidden" : "") + ">";
     html += '<div class="entries">';
     MARKETS.forEach(function (m) {
-      var n = market.underlyings.filter(function (u) { return u.market === m.id; }).length;
+      var n = tradableList(m.id).length;
       html += '<button type="button" class="entry" data-action="goto-market" data-value="' + m.id + '">'
         + '<span class="entry-t">' + m.title + "</span>"
         + '<span class="entry-s">' + m.sub + "</span>"
-        + '<span class="entry-s">' + n + " 只</span>"
+        + '<span class="entry-s">' + countText(n) + " 只</span>"
         + sessionChip(m.id) + "</button>";
     });
     html += "</div>";
     html += feedNotice() + renderWalletSummary();
-    html += renderMovers(market.underlyings, 5, "今日热门");
+    html += renderMovers(hotList(null, 40), 5, "今日热门");
     html += renderBoard({ limit: 10, linkToDash: true });
     html += '<p class="oneliner">权利金 ≈ 名义 × 0.4 × 波动率 × √(天数/365) × 1.08，手续费 0.2%，到期按收盘价结算。'
       + '<button type="button" class="link" data-action="goto" data-value="guide">玩法说明 ›</button></p>';
@@ -802,10 +832,51 @@
       + "</article>";
   }
 
+  function marketListItems(m) {
+    var q = marketQuery[m.id] || "";
+    return q ? searchList(q, m.id) : tradableList(m.id).sort(U ? U.byRank : function () { return 0; });
+  }
+
+  function renderMarketListBody(m) {
+    var items = marketListItems(m);
+    var q = marketQuery[m.id] || "";
+    var shown = Math.max(MARKET_PAGE, marketShown[m.id] || MARKET_PAGE);
+    var html = "";
+    if (!items.length) {
+      return '<section class="card empty">' + esc(m.title) + "里没有找到「" + esc(q) + "」。</section>";
+    }
+    items.slice(0, shown).forEach(function (u) { html += stockCard(u); });
+    if (items.length > shown) {
+      html += '<button type="button" class="ghost more-stocks" data-action="more-stocks" data-value="' + m.id + '">再显示 '
+        + Math.min(MARKET_PAGE, items.length - shown) + " 只（已显示 " + countText(shown) + " / " + countText(items.length) + "）</button>";
+    }
+    return html;
+  }
+
+  function renderMarketList(m) {
+    var all = tradableList(m.id);
+    var q = marketQuery[m.id] || "";
+    var html = '<h2 class="group-title">全部' + m.title + ' <span class="group-n">' + countText(all.length) + " 只</span>"
+      + '<small class="group-sub">按近20日成交额排序</small></h2>';
+    html += '<div class="search-wrap market-search"><input id="market-search" class="stock-search" type="search" enterkeyhint="search"'
+      + ' autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-market="' + m.id + '"'
+      + ' placeholder="在' + esc(m.title) + '里搜：名称 / 代码 / 拼音首字母" value="' + esc(q) + '" aria-label="搜索' + esc(m.title) + '"></div>';
+    html += '<div id="market-list">' + renderMarketListBody(m) + "</div>";
+    return html;
+  }
+
+  function refreshMarketList(marketId) {
+    var box = document.getElementById("market-list");
+    var m = marketMeta(marketId);
+    if (!box || !m) return;
+    box.innerHTML = renderMarketListBody(m);
+    scheduleLive(150);
+  }
+
   function renderMarketPage() {
     var m = marketMeta(route.market);
     if (!market) return '<section class="panel"><p>' + esc(marketError || "正在加载行情…") + "</p></section>";
-    var list = market.underlyings.filter(function (u) { return u.market === m.id; });
+    var list = tradableList(m.id);
     var s = T.marketSession(m.id, new Date());
     var html = '<div class="pagebar"><button type="button" class="back" data-action="goto" data-value="">‹ 首页</button><h1>' + m.title + " · " + m.sub + "</h1></div>";
     html += '<section class="hours"><div><small>交易时间（北京时间）</small><b>' + esc(s.hours) + "</b></div>"
@@ -815,18 +886,8 @@
     html += feedNotice(m.id);
     html += '<p class="muted hint">节假日已计入上方状态。模拟盘任何时间都能下单，行权价 = 下单时的最新价'
       + (m.id === "HK" ? "（港股免费行情大约晚 15 分钟）" : "（页面打开时约每 4 秒更新）") + "。</p>";
-    html += renderMovers(list, 3, m.title + "涨跌榜");
-    if (m.id === "US") {
-      var us = list.filter(function (u) { return u.group !== "ADR"; });
-      var adr = list.filter(function (u) { return u.group === "ADR"; });
-      html += '<h2 class="group-title">美股 <span class="group-n">' + us.length + "</span></h2>";
-      us.forEach(function (u) { html += stockCard(u); });
-      html += '<h2 class="group-title">中概股 <span class="group-n">' + adr.length + "</span></h2>";
-      adr.forEach(function (u) { html += stockCard(u); });
-    } else {
-      html += '<h2 class="group-title">全部' + m.title + ' <span class="group-n">' + list.length + "</span></h2>";
-      list.forEach(function (u) { html += stockCard(u); });
-    }
+    html += renderMovers(hotList(m.id, 40), 3, m.title + "涨跌榜");
+    html += renderMarketList(m);
     html += '<p class="muted hint">点任意一格（如「15天看涨」）直接进入下单。</p>';
     return html;
   }
@@ -836,6 +897,7 @@
     var u = underlyingBySymbol(draft.symbol);
     var cents = parseNotional(draft.notional);
     if (!u) return { error: "找不到这只股票" };
+    if (u.active === false) return { error: "这只股票已不在可交易名单里，暂不能新开仓（已有持仓照常到期结算）", underlying: u };
     if (!(u.price > 0) || !(u.sigma > 0)) return { error: "这只股票暂时没有价格或波动率", underlying: u };
     if (cents == null) return { error: "请输入名义本金（太空币）", underlying: u };
     if (cents < T.MIN_NOTIONAL_CENTS) return { error: "名义本金至少 100 太空币", underlying: u };
@@ -1034,7 +1096,8 @@
       + '<section class="panel guide">'
       + "<h3>买的是什么</h3><p>平值欧式期权：行权价 = 下单时的最新价。只做 15 天和 30 天，到期按收盘价现金结算。系统是唯一对手方，不对冲。</p>"
       + "<h3>价格怎么算</h3><p class=\"formula\">权利金比例 = 0.4 × 波动率 × √(天数/365) × 1.08</p>"
-      + "<p>波动率是年化波动率：美股和中概股用期权链的平值隐含波动率，A股和港股用 90 个交易日已实现波动率。1.08 是 8% 保证金。看涨和看跌价格相同。</p>"
+      + "<p>波动率是年化波动率，按每只股票近 60 个交易日的每日涨跌自动算，每个交易日收盘后更新（最低 15%，最高 150%）。1.08 是 8% 保证金。看涨和看跌价格相同。</p>"
+      + "<h3>能买哪些股票</h3><p>A股：近20个交易日平均每天成交 1 亿元以上，不含 ST、上市不满半年和停牌的股票；港股、美股：近20日平均每天成交 1 亿港元 / 1 亿美元以上，各取成交最活跃的 300 只；另加沪深300、恒生指数、纳斯达克100、标普500 等指数基金。名单每个交易日收盘后自动更新；掉出名单的股票不能再新开仓，已有持仓照常到期结算。</p>"
       + "<p>例：波动率 = 24%、15 天 → 权利金 2.10%。名义 10,000 → 权利金 210.18，手续费 20.00，合计支付 230.18。</p>"
       + "<h3>手续费</h3><p>名义本金的 0.2%，下单时立即销毁，不退。</p>"
       + "<h3>到期赚多少</h3><p>看涨赔付 = 名义 × max(结算价 / 行权价 − 1, 0)；看跌赔付 = 名义 × max(1 − 结算价 / 行权价, 0)。最大亏损就是合计支付（权利金 + 手续费）。</p>"
@@ -1647,6 +1710,32 @@
 
   var lastMarketFetch = 0;
 
+  // Demo positions on names without market.json history: fetch daily closes from the server list.
+  async function loadDemoSettlementCloses() {
+    if (!U || !state || !state.positions) return;
+    var today = todayLocal();
+    var want = {};
+    var from = null;
+    state.positions.forEach(function (p) {
+      if (p.status !== "open" || !p.expiry_date || p.expiry_date > today) return;
+      var u = underlyingBySymbol(p.symbol);
+      if (!u) return;
+      var has = (u.history || []).some(function (b) { return b && b.date >= p.expiry_date && b.close > 0; });
+      if (has) return;
+      want[p.symbol] = true;
+      if (!from || p.expiry_date < from) from = p.expiry_date;
+    });
+    var symbols = Object.keys(want);
+    if (!symbols.length) return;
+    try {
+      var bars = await U.closes(symbols, from);
+      symbols.forEach(function (sym) {
+        var u = underlyingBySymbol(sym);
+        if (u && bars && Array.isArray(bars[sym])) u.history = (u.history || []).concat(bars[sym]);
+      });
+    } catch (err) { /* settle next time */ }
+  }
+
   async function loadMarket(manual, silent) {
     marketError = "";
     lastMarketFetch = Date.now();
@@ -1670,12 +1759,24 @@
       }
       marketError = market ? "网络不可用，正在用本机缓存的行情" : "行情加载失败";
     }
+    if (market && market.underlyings && U) {
+      try {
+        U.merge(market, await U.load(!!manual));
+      } catch (err) {
+        if (!marketError) marketError = "股票名单暂时没加载到，先显示常用的 45 只";
+      }
+    }
     if (market && market.underlyings && !isLive()) {
+      await loadDemoSettlementCloses();
+    }
+    if (market && market.underlyings && !isLive() && market.universe && market.universe.ok) {
       var refunded = T.refundDelisted(state, market.underlyings, new Date().toISOString());
       if (refunded.length) {
         save();
         toast(refunded.length + " 笔旧标的（ETF）已下架，权利金已退回钱包");
       }
+    }
+    if (market && market.underlyings && !isLive()) {
       var settled = T.autoSettle(state, market.underlyings, new Date().toISOString());
       if (settled.length) {
         save();
@@ -1703,23 +1804,29 @@
   var CLOSED_POLL_MS = 120000;
   var liveCtl = { timer: null, inflight: false, fails: 0 };
 
+  var POLL_MAX = 160;
+
   function symbolsToPoll() {
     if (!market || !market.underlyings) return [];
     if (document.hidden) return [];
-    if (route.view === "home") return market.underlyings.slice();
-    if (route.view === "market") {
-      return market.underlyings.filter(function (u) { return u.market === route.market; });
+    var wanted = {};
+    var out = [];
+    function add(u) {
+      if (!u || wanted[u.symbol] || out.length >= POLL_MAX) return;
+      wanted[u.symbol] = true;
+      out.push(u);
     }
-    if (route.view === "order") {
-      var one = underlyingBySymbol(draft.symbol);
-      return one ? [one] : [];
+    // Only what is on screen (plus the most active names that feed the 涨跌榜, and open positions).
+    document.querySelectorAll("#main [data-symbol]").forEach(function (el) {
+      add(underlyingBySymbol(el.getAttribute("data-symbol")));
+    });
+    if (route.view === "order") add(underlyingBySymbol(draft.symbol));
+    if (route.view === "home" && !homeQuery) hotList(null, 40).forEach(add);
+    if (route.view === "market") hotList(route.market, 40).forEach(add);
+    if (route.view === "positions" || route.view === "home") {
+      state.positions.forEach(function (p) { if (p.status === "open") add(underlyingBySymbol(p.symbol)); });
     }
-    if (route.view === "positions") {
-      var wanted = {};
-      state.positions.forEach(function (p) { if (p.status === "open") wanted[p.symbol] = true; });
-      return market.underlyings.filter(function (u) { return wanted[u.symbol]; });
-    }
-    return [];
+    return out;
   }
 
   function applyTicks(ticks) {
@@ -1764,8 +1871,7 @@
     });
     var ms = document.getElementById("market-stamp");
     if (ms && route.view === "market") {
-      var list = market.underlyings.filter(function (u) { return u.market === route.market; });
-      ms.innerHTML = marketStamp(list, route.market);
+      ms.innerHTML = marketStamp(hotList(route.market, 40), route.market);
     }
     if (route.view === "order") fillBill();
     if (route.view === "positions") {
@@ -1792,9 +1898,7 @@
     // Rebuild movers rows if the ranking changed, otherwise prices were already patched.
     var box = document.querySelector(".movers .rows");
     if (box && (route.view === "home" || route.view === "market")) {
-      var src = route.view === "market"
-        ? market.underlyings.filter(function (u) { return u.market === route.market; })
-        : market.underlyings;
+      var src = route.view === "market" ? hotList(route.market, 40) : hotList(null, 40);
       var rows = T.topMovers(src, route.view === "home" ? 5 : 3, moversDir);
       var nowIds = rows.map(function (u) { return u.symbol; }).join(",");
       var oldIds = Array.prototype.map.call(box.querySelectorAll("[data-symbol]"), function (el) { return el.getAttribute("data-symbol"); }).join(",");
@@ -1906,6 +2010,11 @@
       return;
     }
     if (action === "submit-order") { placeOrder(); return; }
+    if (action === "more-stocks") {
+      marketShown[value] = Math.max(MARKET_PAGE, marketShown[value] || MARKET_PAGE) + MARKET_PAGE;
+      refreshMarketList(value);
+      return;
+    }
     if (action === "movers") {
       moversDir = value === "down" ? "down" : "up";
       render();
@@ -1943,6 +2052,13 @@
     if (event.target.id === "home-search") {
       homeQuery = event.target.value;
       refreshHomeSearch();
+      return;
+    }
+    if (event.target.id === "market-search") {
+      var mid = event.target.getAttribute("data-market");
+      marketQuery[mid] = event.target.value;
+      marketShown[mid] = MARKET_PAGE;
+      refreshMarketList(mid);
       return;
     }
     if (event.target.id === "notional") {
