@@ -57,7 +57,7 @@ async function supplyTotals(db) {
     treasury_cents: treasury,
     client_equity_cents: clientEquity,
     reserve_usdt: reserve,
-    ok: circulating === balances + escrow && issued === circulating + burned && treasury >= 0,
+    ok: circulating === balances + escrow && circulating === issued + minted - burned && treasury >= 0,
   };
 }
 
