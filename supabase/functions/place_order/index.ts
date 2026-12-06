@@ -1,14 +1,27 @@
 import { CORS, json } from "../_shared/cors.js";
 import { env, rpc, userFromJwt, isServiceRole } from "../_shared/supabase.js";
 import { buildQuote, findUnderlying, livePrice, loadMarket, pricesDiffer } from "../_shared/formula.js";
+import { universeUnderlying } from "../_shared/universe.js";
 
 const DEFAULT_MARKET = "https://win7771-cmyk.github.io/taikongbi-sim/data/market.json";
 
 async function resolveMarketAndTick(symbol, opts) {
-  const marketUrl = env("MARKET_JSON_URL", DEFAULT_MARKET);
-  const file = opts.market || await loadMarket(marketUrl, opts.fetchImpl);
-  const underlying = findUnderlying(file, symbol);
+  // Tests may pass a market.json-like file; live orders always use the server universe list.
+  let file = opts.market || null;
+  let underlying = null;
+  if (file) {
+    underlying = findUnderlying(file, symbol);
+  } else {
+    underlying = await universeUnderlying(symbol, opts);
+    if (!underlying && env("UNIVERSE_FALLBACK_MARKET_JSON", "") === "1") {
+      file = await loadMarket(env("MARKET_JSON_URL", DEFAULT_MARKET), opts.fetchImpl);
+      underlying = findUnderlying(file, symbol);
+    }
+  }
   if (!underlying) throw Object.assign(new Error("找不到这只股票"), { status: 404 });
+  if (underlying.active === false) {
+    throw Object.assign(new Error("这只股票已不在可交易名单里，暂不能新开仓（已有持仓照常到期结算）"), { status: 400 });
+  }
   if (!(underlying.sigma > 0)) throw Object.assign(new Error("没有波动率，无法定价"), { status: 400 });
   let tick;
   if (opts.priceBySymbol && opts.priceBySymbol[symbol] > 0) {

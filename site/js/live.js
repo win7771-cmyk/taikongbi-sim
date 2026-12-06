@@ -115,9 +115,26 @@
     return byCode;
   }
 
+  var BATCH = 60;
+
+  /** Large lists are split into batches of 60 codes (one request each, in parallel). */
   function fetchQuotes(underlyings) {
     var list = underlyings || [];
     if (!list.length) return Promise.resolve({});
+    if (list.length > BATCH) {
+      var parts = [];
+      for (var i = 0; i < list.length; i += BATCH) parts.push(fetchBatch(list.slice(i, i + BATCH)));
+      return Promise.all(parts.map(function (p) { return p.catch(function () { return null; }); })).then(function (all) {
+        var ok = all.filter(function (x) { return x; });
+        if (!ok.length) throw new Error("quote batches failed");
+        return Object.assign.apply(Object, [{}].concat(ok));
+      });
+    }
+    return fetchBatch(list);
+  }
+
+  function fetchBatch(underlyings) {
+    var list = underlyings || [];
     var codes = list.map(function (u) { return tencentCode(u.symbol, u.market); });
     var url = ENDPOINT + codes.join(",") + "&_=" + Date.now();
     return fetch(url, { cache: "no-store" }).then(function (res) {

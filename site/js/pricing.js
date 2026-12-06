@@ -137,7 +137,7 @@
   function searchKeys(u) {
     var symbol = String(u.symbol || "");
     var bare = symbol.replace(/\.[a-z]+$/i, "");
-    var keys = [u.name, symbol, bare, u.en, u.aka];
+    var keys = [u.name, symbol, bare, u.en, u.aka, u.py];
     if (u.group === "ADR") keys.push("中概股", "中概");
     if (MARKET_LABELS[u.market]) keys.push(MARKET_LABELS[u.market]);
     return keys

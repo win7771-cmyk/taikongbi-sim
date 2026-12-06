@@ -793,3 +793,7 @@ main.has-dock { padding-bottom: calc(var(--nav-pad) + 110px); }
 .board-me p { margin: 6px 0 0; color: var(--paper); }
 .admin-table tr.is-me { background: rgba(226, 182, 87, 0.12); }
 .admin-table tr.is-me td:first-child { font-weight: 800; color: var(--gold-2); }
+/* large stock list (universe) */
+.group-sub { display: block; font-size: 12px; font-weight: 400; color: var(--muted, #8a8f98); margin-top: 2px; }
+.market-search { margin: 4px 0 12px; }
+.more-stocks { display: block; width: 100%; margin: 4px 0 14px; padding: 12px; font-size: 15px; }
