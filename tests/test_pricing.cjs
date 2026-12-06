@@ -391,3 +391,30 @@ console.log("per 10,000 coins: premium " + (quote.premiumCents / 100).toFixed(2)
 require("./test_live.cjs");
 
 
+
+(function demoClose() {
+  const T = require("../site/js/pricing.js");
+  const st = T.createState();
+  const o = T.openPosition(st, { symbol: "AAPL", name: "苹果", side: "call", tenor: 30, notional_cents: 30000000, strike: 100, sigma: 0.3, sigma_source: "t" }, "2026-12-06T05:00:00Z", "2026-12-06");
+  assert.equal(o.ok, true);
+  const q = T.closeQuote(o.position, 110, 0.3, "2026-12-07");
+  assert.equal(q.fee_cents, 60000);
+  const before = st.client_cents;
+  const r = T.closePosition(st, o.position.id, 110, 0.3, "2026-12-07", "2026-12-07T02:00:00Z");
+  assert.equal(r.ok, true);
+  assert.equal(r.receive_cents, q.receive_cents);
+  assert.equal(st.client_cents - before, q.receive_cents);
+  assert.equal(st.escrow_cents, 0);
+  assert.ok(r.minted_cents > 0);
+  assert.equal(T.identityHolds(st), true);
+  assert.equal(o.position.close_type, "early");
+  const again = T.closePosition(st, o.position.id, 120, 0.3, "2026-12-07", "x");
+  assert.equal(again.already, true);
+  assert.equal(st.client_cents - before, q.receive_cents);
+  const o2 = T.openPosition(st, { symbol: "AAPL", name: "苹果", side: "put", tenor: 15, notional_cents: 1000000, strike: 100, sigma: 0.3 }, "2026-12-06T05:00:00Z", "2026-12-06");
+  const r2 = T.closePosition(st, o2.position.id, 200, 0.3, "2026-12-07", "x");
+  assert.equal(r2.receive_cents, 0); // value ~0, fee capped at value
+  assert.equal(T.identityHolds(st), true);
+  console.log("demo close ok");
+})();
+

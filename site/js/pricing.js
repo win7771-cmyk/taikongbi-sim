@@ -635,7 +635,8 @@
       state.supply_cents -= -pnl;
     }
 
-        position.status = "settled";
+    position.status = "settled";
+    position.close_type = isTest ? "test" : "expiry";
     position.settle_price = settlePrice;
     position.settle_date = settleDate;
     position.payoff_cents = payoff;
@@ -677,6 +678,87 @@
       pnl_cents: pnl,
       minted_cents: minted,
       burned_cents: burned,
+    };
+  }
+
+  /** Early-close numbers: model value (no 8% markup), fee 0.2% of notional capped at value. */
+  function closeQuote(position, spot, sigma, today) {
+    var days = daysBetween(today, position.expiry_date);
+    if (days < 0) return { ok: false, error: "已过到期日，等按收盘价结算" };
+    if (!(spot > 0)) return { ok: false, error: "取不到现价，暂不能平仓" };
+    var sg = sigma > 0 ? sigma : position.sigma;
+    var value = markCents(position, spot, sg, today);
+    var fee = Math.max(Math.min(Math.round(FEE_RATE * position.notional_cents), Math.max(value, 0)), 0);
+    var receive = value - fee;
+    var pnl = receive - position.premium_cents;
+    return {
+      ok: true,
+      days_left: days,
+      sigma: sg,
+      value_cents: value,
+      fee_cents: fee,
+      receive_cents: receive,
+      pnl_cents: pnl,
+      pnl_pct: position.premium_cents > 0 ? pnl / position.premium_cents * 100 : 0,
+    };
+  }
+
+  /** Demo 提前平仓: escrow out, receive in, fee burned, mint excess / burn shortfall vs premium. */
+  function closePosition(state, positionId, spot, sigma, today, nowIso, priceNote) {
+    var position = null;
+    for (var i = 0; i < state.positions.length; i++) {
+      if (state.positions[i].id === positionId) { position = state.positions[i]; break; }
+    }
+    if (!position) return { ok: false, error: "持仓不存在" };
+    if (position.status !== "open") {
+      if (position.close_type === "early") {
+        return { ok: true, already: true, position: position, receive_cents: position.close_value_cents - position.close_fee_cents, pnl_cents: position.pnl_cents };
+      }
+      return { ok: false, error: "这笔持仓已经结束" };
+    }
+    var q = closeQuote(position, spot, sigma, today);
+    if (!q.ok) return q;
+    var label = position.name + " " + (position.side === "call" ? "看涨" : "看跌") + " " + position.tenor + "天";
+    var delta = q.value_cents - position.premium_cents;
+    state.escrow_cents -= position.premium_cents;
+    state.client_cents += q.receive_cents;
+    if (q.fee_cents > 0) {
+      state.burned_cents += q.fee_cents;
+      state.supply_cents -= q.fee_cents;
+      pushEvent(state, { ts: nowIso, kind: "burn", amount_cents: q.fee_cents, supply_cents: state.supply_cents, note: "提前平仓手续费销毁 · " + label });
+    }
+    if (delta > 0) {
+      state.minted_cents += delta;
+      state.supply_cents += delta;
+      pushEvent(state, { ts: nowIso, kind: "mint", amount_cents: delta, supply_cents: state.supply_cents, note: "增发赔付 · 提前平仓 · " + label + " 价值高于权利金" });
+    } else if (delta < 0) {
+      state.burned_cents += -delta;
+      state.supply_cents -= -delta;
+      pushEvent(state, { ts: nowIso, kind: "burn", amount_cents: -delta, supply_cents: state.supply_cents, note: "销毁 · 提前平仓 · " + label + " 价值低于权利金" });
+    } else {
+      pushEvent(state, { ts: nowIso, kind: "flat", amount_cents: 0, supply_cents: state.supply_cents, note: "提前平仓持平 · " + label });
+    }
+    position.status = "settled";
+    position.close_type = "early";
+    position.settle_price = spot;
+    position.settle_date = today;
+    position.payoff_cents = q.value_cents;
+    position.close_value_cents = q.value_cents;
+    position.close_fee_cents = q.fee_cents;
+    position.close_sigma = q.sigma;
+    position.pnl_cents = q.pnl_cents;
+    position.settled_at = nowIso;
+    if (priceNote) position.close_price_note = priceNote;
+    return {
+      ok: true,
+      already: false,
+      position: position,
+      value_cents: q.value_cents,
+      fee_cents: q.fee_cents,
+      receive_cents: q.receive_cents,
+      pnl_cents: q.pnl_cents,
+      minted_cents: Math.max(delta, 0),
+      burned_cents: Math.max(-delta, 0) + q.fee_cents,
     };
   }
 
@@ -737,6 +819,8 @@
     upgradeDemoState: upgradeDemoState,
     openPosition: openPosition,
     settlePosition: settlePosition,
+    closeQuote: closeQuote,
+    closePosition: closePosition,
     findSettlementBar: findSettlementBar,
     autoSettle: autoSettle,
     priceCoins: priceCoins,

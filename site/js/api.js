@@ -199,6 +199,11 @@
     return request("/orders", { method: "POST", body: body });
   }
 
+  function closePosition(body) {
+    if (supabaseOn()) return request("/positions/close", { method: "POST", fn: "close_position", body: body });
+    return request("/positions/close", { method: "POST", body: body });
+  }
+
   function admin() {
     if (supabaseOn()) return request("/admin/overview", { method: "POST", fn: "admin_overview", body: {} });
     return request("/admin/overview");
@@ -266,6 +271,7 @@
     me: me,
     quote: quote,
     place: place,
+    closePosition: closePosition,
     admin: admin,
     leaderboard: leaderboard,
     supplyOverview: supplyOverview,
