@@ -1,6 +1,7 @@
 import { CORS, json } from "../_shared/cors.js";
 import { env, rpc, userFromJwt, isServiceRole, serviceConfig } from "../_shared/supabase.js";
 import { findUnderlying, livePrice, loadMarket, todayBeijing } from "../_shared/formula.js";
+import { universeUnderlying } from "../_shared/universe.js";
 
 const DEFAULT_MARKET = "https://win7771-cmyk.github.io/taikongbi-sim/data/market.json";
 
@@ -17,12 +18,23 @@ export async function handleSettle(req, opts) {
   try { body = await req.json(); } catch { body = {}; }
   const asOf = body.as_of || todayBeijing();
   const marketUrl = env("MARKET_JSON_URL", DEFAULT_MARKET);
-  const file = options.market || await loadMarket(marketUrl, options.fetchImpl);
+  let file = options.market || null;
+  async function legacyFile() {
+    if (!file) {
+      try { file = await loadMarket(marketUrl, options.fetchImpl); } catch { file = { underlyings: [] }; }
+    }
+    return file;
+  }
   const positions = await rpc("expired_positions", { p_as_of: asOf }, options);
   const list = Array.isArray(positions) ? positions : (positions ? [positions] : []);
   const results = [];
   for (const position of list) {
-    const underlying = findUnderlying(file, position.symbol);
+    // Dropped names stay in app.universe (inactive), so open positions still settle.
+    let underlying = null;
+    if (!options.market) {
+      try { underlying = await universeUnderlying(position.symbol, options); } catch { underlying = null; }
+    }
+    if (!underlying) underlying = findUnderlying(await legacyFile(), position.symbol);
     if (!underlying) {
       results.push({ ok: false, id: position.id, error: "标的已下架，未自动结算" });
       continue;
