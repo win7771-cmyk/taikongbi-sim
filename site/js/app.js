@@ -16,6 +16,7 @@
   var adminData = null;
   var boardData = null;
   var boardFilter = "all";
+  var supplyTotals = null;
   var authStep = null;
   var sessionPending = false;
   var otpSentAt = 0;
@@ -198,7 +199,7 @@
       kind: "reset",
       amount_cents: 0,
       supply_cents: s.supply_cents,
-      note: note || "模拟开始 · 钱包 1,000,000 枚 · 流通 100,000,000 枚 · 储备 1,000,000 USDT",
+      note: note || "模拟开始 · 钱包 1,000,000 枚 · 发行 100 亿枚 · 储备 100,000,000 USDT",
     });
     return s;
   }
@@ -221,6 +222,7 @@
       var raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return freshState();
       var parsed = JSON.parse(raw);
+      if (T.upgradeDemoState) T.upgradeDemoState(parsed);
       if (!validState(parsed)) return freshState("存档无法校验，已回到起点");
       return parsed;
     } catch (err) {
@@ -248,7 +250,8 @@
       minted_cents: Number(me.minted_cents || 0),
       burned_cents: Number(me.burned_cents || 0),
       supply_cents: bundle.totals ? Number(bundle.totals.circulating_cents || 0) : 0,
-      system_cents: 0,
+      system_cents: bundle.totals ? Number(bundle.totals.treasury_cents || 0) : 0,
+      issued_cents: bundle.totals ? Number(bundle.totals.issued_cents || 0) : 0,
       positions: bundle.positions || [],
       events: bundle.events || [],
       next_id: 1,
@@ -279,12 +282,19 @@
 
   function loadBoard() {
     if (!apiOn() || !window.TKB_API || !TKB_API.leaderboard) return Promise.resolve();
-    return TKB_API.leaderboard().then(function (res) {
+    var boardP = TKB_API.leaderboard().then(function (res) {
       if (res.status === 200 && res.json) {
         var list = res.json.leaderboard;
         boardData = Array.isArray(list) ? list : [];
+        if (res.json.totals) supplyTotals = res.json.totals;
       }
     }).catch(function () { /* keep last board */ });
+    var totP = (TKB_API.supplyOverview ? TKB_API.supplyOverview() : Promise.resolve({ status: 0 })).then(function (res) {
+      if (res && res.status === 200 && res.json) {
+        supplyTotals = res.json.totals || res.json;
+      }
+    }).catch(function () { /* keep last totals */ });
+    return Promise.all([boardP, totP]);
   }
 
   function myBoardId() {
@@ -326,6 +336,9 @@
       html += '<button type="button" role="tab" class="' + (tab === item[0] ? "on" : "") + '" data-action="board-filter" data-value="' + item[0] + '" aria-selected="' + (tab === item[0] ? "true" : "false") + '">' + item[1] + "</button>";
     });
     html += "</div>";
+    if (supplyTotals && supplyTotals.issued_cents) {
+      html += '<p class="muted board-rank-note">发行 ' + formatCoins(supplyTotals.issued_cents) + " 枚 · 流通 " + formatCoins(supplyTotals.circulating_cents) + " 枚 · 系统库存 " + formatCoins(supplyTotals.treasury_cents) + " 枚 · 储备 " + Number(supplyTotals.reserve_usdt || 100000000).toLocaleString("zh-CN") + " USDT。</p>";
+    }
     if (tab === "all") {
       html += '<p class="muted board-rank-note">真人和机器人排在同一张总榜上，按账户权益（可用余额 + 托管权利金）排序。下面的名次是总榜名次。</p>';
     } else if (tab === "human") {
@@ -1025,7 +1038,7 @@
       + "<p>例：波动率 = 24%、15 天 → 权利金 2.10%。名义 10,000 → 权利金 210.18，手续费 20.00，合计支付 230.18。</p>"
       + "<h3>手续费</h3><p>名义本金的 0.2%，下单时立即销毁，不退。</p>"
       + "<h3>到期赚多少</h3><p>看涨赔付 = 名义 × max(结算价 / 行权价 − 1, 0)；看跌赔付 = 名义 × max(1 − 结算价 / 行权价, 0)。最大亏损就是合计支付（权利金 + 手续费）。</p>"
-      + "<h3>增发和销毁</h3><p>你净赚（赔付 − 权利金 &gt; 0），系统增发同样数量的太空币给你；你净亏，就把亏掉的销毁。手续费始终另外销毁。</p>"
+      + "<h3>发行、库存和手续费</h3><p>太空币固定发行 100 亿枚，存在系统库存里。开户从库存拨入 100 万枚，不再另外增发。你净赚，由库存兑付；你净亏，亏掉的退回库存。手续费下单时立即销毁，不退。净值 = 储备 1 亿 USDT ÷ 流通量，起始 0.01 USDT/枚。机器人和真人都计入流通量。</p>"
       + "<h3>太空币计价</h3><p>股价 1:1 记为太空币，不换汇：茅台 1000 元 = 1000 太空币，腾讯 700 港元 = 700 太空币，英伟达 500 美元 = 500 太空币。</p>"
       + "<h3>交易时间（北京时间）</h3><p>A股 9:30–11:30、13:00–15:00；港股 9:30–12:00、13:00–16:00；美股 21:30–次日04:00（夏令时）/ 22:30–次日05:00（冬令时）。周末休市。已按上交所、港交所、纽交所公布的 2026–2027 年休市和半日市安排显示（A股 2027 年官方日历尚未发布）。</p>"
       + "<h3>行情</h3><p>页面打开时，浏览器直接向腾讯行情约每 4 秒取一次最新价（只更新价格和涨跌幅；波动率仍用快照）。港股免费行情大约晚 15 分钟。取不到时退回快照。"
@@ -1033,7 +1046,7 @@
       + '。</p><button type="button" class="ghost" data-action="reload-market">刷新快照</button>'
       + (isLive()
         ? "<h3>账户</h3><p>登录后，余额和持仓记在统一账本。到期由系统自动结算。本机试用不会写进总账。</p>"
-        : "<h3>测试</h3><p>试用模式下，持仓里的「模拟快进」可以不等到期，假设股价涨跌 0 / ±5% / ±10% 立刻结算，看增发和销毁怎么走。登录后的真实仓位不会出现这个按钮。</p>")
+        : "<h3>测试</h3><p>试用模式下，持仓里的「模拟快进」可以不等到期，假设股价涨跌 0 / ±5% / ±10% 立刻结算，看库存兑付和手续费销毁怎么走。登录后的真实仓位不会出现这个按钮。</p>")
       + '<p class="muted">模拟游戏，虚拟币，不涉及真钱。'
       + (isLive() ? "你现在用的是登录账户。" : "试用存档只保存在这台手机的浏览器里。")
       + "</p>"
@@ -1132,11 +1145,13 @@
   function eventNote(ev) {
     if (ev.note) return ev.note;
     var reasons = {
-      signup: "开户增发",
+      signup: "开户拨入",
+      genesis: "首次发行",
+      supply_restate: "供给重述",
       fee: "手续费销毁",
       premium_escrow: "权利金托管",
-      settlement_profit: "到期盈利增发",
-      settlement_loss: "到期亏损销毁",
+      settlement_profit: "盈利由库存兑付",
+      settlement_loss: "亏损退回库存",
       settlement_flat: "到期平局",
       refund: "退回权利金",
       reset: "重置试用",
@@ -1162,9 +1177,9 @@
       return '<section class="panel">'
         + '<div class="k">可用余额</div>'
         + '<div class="nav-hero">' + coins(state.client_cents) + "</div>"
-        + "<p>这是你登录后的账户，记在统一账本里。开户时发给你 1,000,000 枚虚拟太空币。</p>"
+        + "<p>这是你登录后的账户，记在统一账本里。开户时从系统库存拨入 1,000,000 枚虚拟太空币。</p>"
         + (email ? '<p class="muted">已登录 ' + esc(email) + "。换手机只要再用这个邮箱登录，账户还在。</p>" : "")
-        + '<p class="muted">托管中的权利金 ' + coins(state.escrow_cents) + "，到期结算后会按结果退回或增发。</p>"
+        + '<p class="muted">托管中的权利金 ' + coins(state.escrow_cents) + "，到期由库存兑付盈利，或把亏损退回库存。</p>"
         + "</section>"
         + renderLedgerPreview(20)
         + '<section class="card" style="margin-top:12px">'
@@ -1175,7 +1190,7 @@
       + '<div class="k">可用余额</div>'
       + '<div class="nav-hero">' + coins(state.client_cents) + "</div>"
       + "<p>这是本机试用，不计入统一账本。起始给你 1,000,000 枚虚拟太空币。</p>"
-      + '<p class="muted">余额、持仓、增发和销毁只保存在这台手机的浏览器里。清掉浏览器数据或换一台手机，记录就没了。</p>'
+      + '<p class="muted">余额、持仓和流水只保存在这台手机的浏览器里。清掉浏览器数据或换一台手机，记录就没了。</p>'
       + "</section>"
       + renderLedgerPreview(20)
       + '<section class="card" style="margin-top:12px">'
@@ -1199,6 +1214,14 @@
     } else if (ev.kind === "hold") {
       amt = formatCoins(ev.amount_cents);
       cls = "flat";
+    } else if (ev.kind === "transfer") {
+      if (ev.flow === "from_treasury" || (ev.note && ev.note.indexOf("兑付") >= 0)) {
+        amt = "+" + formatCoins(ev.amount_cents);
+        cls = "pnl-pos";
+      } else {
+        amt = "−" + formatCoins(ev.amount_cents);
+        cls = "pnl-neg";
+      }
     }
     return '<div class="event">'
       + '<div class="when">' + esc(formatWhen(eventTime(ev))) + "</div>"
@@ -1222,14 +1245,14 @@
     var html = '<div class="pagebar"><h1>管理</h1></div><section class="panel">'
       + '<div class="k">统一账本</div>'
       + '<div class="stat-grid">'
-      + stat("累计发行", coins(d.totals.issued_cents))
-      + stat("累计增发", coins(d.totals.minted_cents))
-      + stat("累计销毁", coins(d.totals.burned_cents))
-      + stat("当前流通", coins(d.totals.circulating_cents))
+      + stat("发行量", coins(d.totals.issued_cents))
+      + stat("流通量", coins(d.totals.circulating_cents))
+      + stat("系统库存", coins(d.totals.treasury_cents))
+      + stat("手续费已销毁", coins(d.totals.burned_cents != null ? d.totals.burned_cents : d.fees_burned_cents))
+      + stat("储备 USDT", (d.totals.reserve_usdt != null ? d.totals.reserve_usdt : 100000000).toLocaleString("zh-CN"))
       + stat("系统盈亏", coins(d.system_pnl_cents, true))
-      + stat("手续费已销毁", coins(d.fees_burned_cents))
       + "</div>"
-      + "<p>" + (d.totals.ok ? "账本平衡：所有余额 + 托管权利金 = 流通量。" : "账本不平衡，需要检查。") + "</p>"
+      + "<p>" + (d.totals.ok ? "账本平衡：发行量 = 流通量 + 已销毁手续费；流通量 = 系统库存 + 客户余额 + 托管。机器人计入流通量。" : "账本不平衡，需要检查。") + "</p>"
       + "</section>";
     html += '<h2 class="section">客户</h2><section class="card"><table class="admin-table"><thead><tr><th>邮箱</th><th class="num">余额</th><th class="num">托管</th><th class="num">持仓</th></tr></thead><tbody>';
     d.clients.forEach(function (c) {
@@ -1265,12 +1288,14 @@
         + '<div class="k">我的账户</div>'
         + '<div class="nav-hero">' + coins(state.client_cents) + "</div>"
         + '<div class="stat-grid">'
-        + stat("我的增发", coins(state.minted_cents))
-        + stat("我的销毁", coins(state.burned_cents))
+        + stat("发行量", coins(state.issued_cents || (session.me.totals && session.me.totals.issued_cents)))
+        + stat("流通量", coins(state.supply_cents))
+        + stat("系统库存", coins(state.system_cents))
         + stat("托管权利金", coins(state.escrow_cents))
         + stat("可用余额", coins(state.client_cents))
+        + stat("手续费已销毁", coins(state.burned_cents))
         + "</div>"
-        + "<p>系统是唯一对手方。你赚钱，就多印太空币给你；你亏钱或交手续费，就把那些烧掉。这些记录在统一账本里。</p>"
+        + "<p>固定发行 100 亿枚，储备 1 亿 USDT，起始净值 0.01 USDT/枚。开户从库存拨入 100 万枚。盈利由库存兑付，亏损退回库存，只有手续费会被销毁。机器人和真人都计入流通量。</p>"
         + "</section>";
       if (session.me.profile && session.me.profile.is_admin) {
         html += '<section class="card" style="margin-top:12px"><p>你是管理员，可以看全部客户、系统盈亏和每只股票的敞口。</p>'
@@ -1289,15 +1314,16 @@
       + '<div class="nav-hero">' + formatNav(T.nav(state)) + "</div>"
       + '<p class="muted">USDT / 枚。这是本机试用账，不计入统一账本。</p>'
       + '<div class="stat-grid">'
+      + stat("发行量", coins(T.coinsToCents(T.INITIAL_SUPPLY_COINS)))
       + stat("流通量", coins(state.supply_cents))
-      + stat("累计增发", coins(state.minted_cents))
-      + stat("累计销毁", coins(state.burned_cents))
+      + stat("系统库存", coins(state.system_cents))
       + stat("托管权利金", coins(state.escrow_cents))
       + stat("我的余额", coins(state.client_cents))
-      + stat("系统库存", coins(state.system_cents))
+      + stat("手续费已销毁", coins(state.burned_cents))
       + "</div>"
-      + "<p>" + (ok ? "账本平衡：余额 + 系统库存 + 托管 = 流通量。" : "账本不平，建议在钱包里重置。") + "</p>"
-      + "<p>系统是唯一对手方，不对冲。你赚钱，就多印太空币给你；你亏钱，就把亏掉的那些烧掉。</p>"
+      + '<p class="muted">储备 100,000,000 USDT。净值 = 储备 / 流通量，起始 0.01 USDT/枚。</p>'
+      + "<p>" + (ok ? "账本平衡：流通量 = 余额 + 系统库存 + 托管。手续费销毁后流通量减少。" : "账本不平，建议在钱包里重置。") + "</p>"
+      + "<p>系统是唯一对手方，不对冲。你赚钱，由库存兑付；你亏钱，退回库存。只有手续费会被销毁。</p>"
       + "</section>";
     html += '<h2 class="section">增发 / 销毁记录</h2><section class="card">';
     if (!state.events.length) {
@@ -1438,10 +1464,10 @@
       + '<div><span class="k">赔付</span><b>' + coins(payoff) + "</b></div>"
       + '<div><span class="k">净盈亏</span><b class="' + pnlClass(pnl) + '">' + coins(pnl, true) + "</b></div>"
       + "</div>"
-      + "<p>" + (pnl > 0 ? "你赚了：系统<b>增发</b> " + coins(pnl) + " 给你。"
-        : pnl < 0 ? "你亏了：这 " + coins(-pnl) + " 会被<b>销毁</b>。" : "不赚不亏，不增发也不销毁。")
+      + "<p>" + (pnl > 0 ? "你赚了：由系统库存<b>兑付</b> " + coins(pnl) + "。"
+        : pnl < 0 ? "你亏了：这 " + coins(-pnl) + " 会<b>退回库存</b>。" : "不赚不亏，库存不变。")
       + "手续费下单时已销毁，不在这笔净盈亏里。</p>"
-      + '<p class="muted">「不变」= 按最新收盘价 ' + esc(u.as_of || "") + " 结算；平值期权这时赔付为 0，权利金整笔烧掉。正式到期仍等行情里出现到期日或之后的收盘价。</p>";
+      + '<p class="muted">「不变」= 按最新收盘价 ' + esc(u.as_of || "") + " 结算；平值期权这时赔付为 0，权利金整笔退回库存。正式到期仍等行情里出现到期日或之后的收盘价。</p>";
     return html;
   }
 
@@ -1489,7 +1515,7 @@
       save();
       render();
       toast("测试结算完成，净盈亏 " + signedCoins(result.pnl_cents) + " 太空币"
-        + (result.minted_cents ? "（增发）" : result.burned_cents ? "（销毁）" : ""));
+        + (result.paid_from_treasury_cents ? "（库存兑付）" : result.returned_to_treasury_cents ? "（退回库存）" : ""));
     });
   }
 
@@ -1580,7 +1606,7 @@
       closeSheet();
       authStep = null;
       render();
-      toast(verified.json.created ? "欢迎，已为你开户并发放 1,000,000 枚" : "欢迎回来");
+      toast(verified.json.created ? "欢迎，已从库存拨入 1,000,000 枚" : "欢迎回来");
     } catch (err) {
       toast(err.message || "登录失败");
     } finally {
@@ -1602,7 +1628,7 @@
   function askReset() {
     openSheet(
       "重置模拟",
-      "<p>钱包、持仓、流通量、累计增发销毁和流水都会回到起点。</p><p>这份只保存在这台手机浏览器里的存档会被清掉。</p>",
+      "<p>钱包、持仓、发行量、流通量、系统库存和流水都会回到起点。</p><p>这份只保存在这台手机浏览器里的存档会被清掉。</p>",
       "确认重置",
       function () {
         state = freshState("重置模拟 · 钱包回到 1,000,000 枚");

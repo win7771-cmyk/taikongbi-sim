@@ -152,6 +152,11 @@ function createServer(db, opts) {
         return send(res, 200, { ok: true, identity: totals.ok, totals, settlement: out }, origin);
       }
 
+      if (req.method === "GET" && path === "/supply") {
+        const totals = await ledger.supplyTotals(db);
+        json(res, 200, { ok: true, totals });
+        return;
+      }
       if (req.method === "GET" && path === "/leaderboard") {
         const board = await ledger.leaderboard(db);
         return send(res, 200, { ok: true, leaderboard: board }, origin);

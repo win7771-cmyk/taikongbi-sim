@@ -229,6 +229,28 @@
     return request("/leaderboard");
   }
 
+  function supplyOverview() {
+    if (supabaseOn()) {
+      var headers = { "Content-Type": "application/json", apikey: supabaseAnonKey() };
+      var token = getToken();
+      if (token) headers.Authorization = "Bearer " + token;
+      else headers.Authorization = "Bearer " + supabaseAnonKey();
+      return fetch(supabaseUrl() + "/rest/v1/rpc/supply_overview", {
+        method: "POST",
+        headers: headers,
+        body: "{}",
+        cache: "no-store",
+      }).then(function (res) {
+        return res.json().then(function (json) {
+          return { status: res.status, json: json };
+        }, function () {
+          return { status: res.status, json: { ok: false } };
+        });
+      });
+    }
+    return request("/supply");
+  }
+
   root.TKB_API = {
     enabled: enabled,
     supabaseOn: supabaseOn,
@@ -246,5 +268,6 @@
     place: place,
     admin: admin,
     leaderboard: leaderboard,
+    supplyOverview: supplyOverview,
   };
 })(typeof window !== "undefined" ? window : globalThis);
