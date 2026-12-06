@@ -171,3 +171,43 @@ test("run_bots dry-run uses a rotating batch and does not call place_order", asy
   const closedBody = await closed.json();
   assert.equal(closedBody.skipped, "markets_closed");
 });
+
+test("close_position Edge handler: closed market → 409, open market sends server price/σ only", async () => {
+  const { handleClosePosition } = await import(pathToFileURL(path.join(__dirname, "..", "supabase", "functions", "close_position", "index.js")).href);
+  process.env.SUPABASE_URL = process.env.SUPABASE_URL || "https://example.supabase.co";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || "test-key";
+  const pid = "11111111-1111-4111-8111-111111111111";
+  const calls = [];
+  function makeFetch(marketOpen) {
+    return async (url, init) => {
+      const name = String(url).split("/rpc/")[1];
+      const body = JSON.parse(init.body);
+      calls.push({ name, body });
+      if (name === "position_for_close") {
+        return new Response(JSON.stringify({ id: pid, symbol: "AAPL", market: "US", status: "open", sigma: 0.3, market_open: marketOpen }), { status: 200 });
+      }
+      if (name === "close_position") return new Response(JSON.stringify({ ok: true, receive_cents: 123 }), { status: 200 });
+      throw new Error("unexpected " + url);
+    };
+  }
+  const mk = (b) => new Request("https://example.com/close_position", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + tokenFor({ sub: "00000000-0000-4000-8000-000000000001", role: "authenticated" }) },
+    body: JSON.stringify(b),
+  });
+  let res = await handleClosePosition(mk({ position_id: pid }), { fetchImpl: makeFetch(false) });
+  assert.equal(res.status, 409);
+  assert.equal((await res.json()).code, "MARKET_CLOSED");
+  assert.ok(!calls.some((c) => c.name === "close_position"));
+
+  res = await handleClosePosition(mk({ position_id: pid, price: 1, sigma: 9, expected_receive_cents: 100 }), {
+    fetchImpl: makeFetch(true), universe: { AAPL: { symbol: "AAPL", market: "US", sigma: 0.25 } }, priceBySymbol: { AAPL: 300 },
+  });
+  assert.equal(res.status, 200);
+  const sent = calls.filter((c) => c.name === "close_position").pop().body;
+  assert.equal(sent.p_close.price, 300);
+  assert.equal(sent.p_close.sigma, 0.25);
+  assert.equal(sent.p_close.expected_receive_cents, 100);
+  assert.equal(sent.p_user_id, "00000000-0000-4000-8000-000000000001");
+  assert.equal(sent.p_close.as_of, undefined);
+});
