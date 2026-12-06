@@ -18,8 +18,8 @@
   var FEE_RATE = 0.002;
   var PREMIUM_COEFF = 0.4;
   var MARGIN = 1.08;
-  var RESERVE_USDT = 1000000;
-  var INITIAL_SUPPLY_COINS = 100000000;
+  var RESERVE_USDT = 100000000;
+  var INITIAL_SUPPLY_COINS = 10000000000;
   var INITIAL_CLIENT_COINS = 1000000;
   var TENORS = [15, 30];
   var MIN_NOTIONAL_CENTS = 10000;
@@ -478,6 +478,29 @@
     return sessionState(marketId, date, true);
   }
 
+  function upgradeDemoState(state) {
+    if (!state) return state;
+    var oldIssued = coinsToCents(100000000);
+    var newIssued = coinsToCents(INITIAL_SUPPLY_COINS);
+    var implied = state.supply_cents + (state.burned_cents || 0) - (state.minted_cents || 0);
+    if (implied !== oldIssued || newIssued <= oldIssued) return state;
+    var feeBurns = 0;
+    (state.events || []).forEach(function (ev) {
+      if (ev && ev.kind === "burn" && ev.note && String(ev.note).indexOf("手续费") >= 0) {
+        feeBurns += Number(ev.amount_cents || 0);
+      }
+    });
+    if (!feeBurns && state.burned_cents && !state.minted_cents) {
+      // no events to split; keep burned as fees if no settlement has happened
+      feeBurns = state.burned_cents;
+    }
+    state.burned_cents = feeBurns;
+    state.minted_cents = 0;
+    state.supply_cents = newIssued - feeBurns;
+    state.system_cents = state.supply_cents - state.client_cents - state.escrow_cents;
+    return state;
+  }
+
   function createState() {
     var supply = coinsToCents(INITIAL_SUPPLY_COINS);
     var client = coinsToCents(INITIAL_CLIENT_COINS);
@@ -588,14 +611,20 @@
 
     var minted = 0;
     var burned = 0;
+    var paidFromTreasury = 0;
+    var returnedToTreasury = 0;
     if (pnl > 0) {
-      minted = pnl;
-      state.supply_cents += minted;
-      state.minted_cents += minted;
+      if (state.system_cents < pnl) {
+        // Revert the escrow/payoff movement so a failed payout leaves the book unchanged.
+        state.escrow_cents += position.premium_cents;
+        state.client_cents -= payoff;
+        return { ok: false, error: "系统库存不足，无法兑付盈利" };
+      }
+      state.system_cents -= pnl;
+      paidFromTreasury = pnl;
     } else if (pnl < 0) {
-      burned = -pnl;
-      state.supply_cents -= burned;
-      state.burned_cents += burned;
+      state.system_cents += (-pnl);
+      returnedToTreasury = -pnl;
     }
 
     position.status = "settled";
@@ -608,21 +637,23 @@
 
     var label = position.name + " " + (position.side === "call" ? "看涨" : "看跌") + " " + position.tenor + "天";
     var how = howLabel || (isTest ? "测试结算（按当前价）" : "到期结算");
-    if (minted > 0) {
+    if (paidFromTreasury > 0) {
       pushEvent(state, {
         ts: nowIso,
-        kind: "mint",
-        amount_cents: minted,
+        kind: "transfer",
+        flow: "from_treasury",
+        amount_cents: paidFromTreasury,
         supply_cents: state.supply_cents,
-        note: "增发 · " + how + " · " + label + " 净盈利",
+        note: "库存兑付 · " + how + " · " + label + " 净盈利",
       });
-    } else if (burned > 0) {
+    } else if (returnedToTreasury > 0) {
       pushEvent(state, {
         ts: nowIso,
-        kind: "burn",
-        amount_cents: burned,
+        kind: "transfer",
+        flow: "to_treasury",
+        amount_cents: returnedToTreasury,
         supply_cents: state.supply_cents,
-        note: "销毁 · " + how + " · " + label + " 净亏损",
+        note: "退回库存 · " + how + " · " + label + " 净亏损",
       });
     } else {
       pushEvent(state, {
@@ -640,6 +671,8 @@
       pnl_cents: pnl,
       minted_cents: minted,
       burned_cents: burned,
+      paid_from_treasury_cents: paidFromTreasury,
+      returned_to_treasury_cents: returnedToTreasury,
     };
   }
 
@@ -697,6 +730,7 @@
     createState: createState,
     identityHolds: identityHolds,
     nav: nav,
+    upgradeDemoState: upgradeDemoState,
     openPosition: openPosition,
     settlePosition: settlePosition,
     findSettlementBar: findSettlementBar,
