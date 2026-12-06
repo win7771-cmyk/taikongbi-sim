@@ -132,6 +132,14 @@ npm ci --prefix server
 node --test tests/test_ledger.cjs tests/test_api.cjs tests/test_sql_fn.cjs tests/test_formula_shared.cjs tests/test_bots.cjs tests/test_edge_logic.cjs
 ```
 
+## 提前平仓（立即平仓）
+
+- 持仓卡片上的「立即平仓」按**当前价值**卖回给系统：期权公式（利率 0）算出的价值，**不含** 8% 加价；价格和波动率由服务器取（Edge Function `close_position` 现取腾讯行情，σ 取 `app.universe`），从不用客户端传来的数。
+- 手续费 = 名义本金 0.2%，销毁（最多扣到价值为止，不会倒贴）。客户拿回 = 价值 − 手续费。
+- 相对托管的权利金：价值高出的部分增发（`settlement_profit`），不足的部分销毁（`settlement_loss`），`supply_identity_ok()` 保持成立。
+- 登录账户只在这只股票开盘时可平仓，行情时间不超过 20 分钟（港股免费行情约晚 15 分钟）；休市时按钮显示「休市中，开盘后可平仓」。试用版休市时按最近收盘价算，不入总账。
+- `app.close_position(user_id, position_id, close)` 只有 service role 能调用，只能平自己的仓（Edge Function 用登录 JWT 里的用户），重复调用返回同一结果、不再记账；账本只追加。
+
 ## 发布
 
 静态文件在 `site/`。推到 `main` 后，`.github/workflows/pages.yml` 把这个目录推到 `gh-pages` 分支根目录，GitHub Pages 从那里发布。站点根就是 `site/` 的内容，所以页面里用相对路径 `data/market.json`，对应：

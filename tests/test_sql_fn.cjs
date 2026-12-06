@@ -213,3 +213,89 @@ test("fixed issuance stays 1 billion and the treasury cannot go negative", async
   const board = ledger.asObj((await db.query("SELECT app.leaderboard() AS r")).rows[0].r);
   assert.ok(board.every((row) => row.display_name !== "系统库存"));
 });
+
+async function placeTestOrder(db, userId, extra) {
+  const placed = await db.query("SELECT app.place_order($1, $2::jsonb) AS r", [
+    userId,
+    JSON.stringify(Object.assign({
+      symbol: "600519.SS", name: "贵州茅台", market: "CN", side: "call", tenor: 30,
+      notional_cents: 300000 * 100, strike: 100, sigma: 0.3, sigma_source: "test",
+      price: 100, price_source: "test", opened_on: "2026-12-07", expiry_date: "2027-01-06",
+    }, extra || {})),
+  ]);
+  return ledger.asObj(placed.rows[0].r).position;
+}
+
+test("SQL mark_cents matches pricing.js markCents", async () => {
+  const db = await freshDb();
+  for (const side of ["call", "put"]) {
+    for (const spot of [80, 97.3, 100, 104.2, 130]) {
+      for (const days of [0, 1, 14, 30]) {
+        for (const sigma of [0.15, 0.3, 0.9]) {
+          const pos = { side, strike: 100, notional_cents: 300000 * 100, expiry_date: T.addDays("2026-12-07", days) };
+          const js = T.markCents(pos, spot, sigma, "2026-12-07");
+          const { rows } = await db.query("SELECT app.mark_cents($1, 100, 30000000, $2, $3, $4) AS v", [side, spot, sigma, days]);
+          assert.equal(Number(rows[0].v), js, side + " " + spot + " " + days + " " + sigma);
+        }
+      }
+    }
+  }
+});
+
+test("SQL close_position: owner-only, open market, fresh tick, idempotent, identity holds", async () => {
+  const db = await freshDb();
+  const a = await ledger.ensureUser(db, { email: "close@example.com" });
+  const b = await ledger.ensureUser(db, { email: "other@example.com" });
+  const pos = await placeTestOrder(db, a.profile.id);
+  const openAt = "2026-12-08T02:00:00Z"; // Tuesday 10:00 Beijing, CN open
+  const close = { price: 104, sigma: 0.3, tick_time: openAt, as_of: openAt, source: "test" };
+  const call = (uid, body) => db.query("SELECT app.close_position($1, $2, $3::jsonb) AS r", [uid, pos.id, JSON.stringify(body)]);
+
+  await assert.rejects(() => call(b.profile.id, close), /持仓不存在/);
+  await assert.rejects(() => call(a.profile.id, Object.assign({}, close, { as_of: "2026-12-06T02:00:00Z", tick_time: "2026-12-06T02:00:00Z" })), /休市中，开盘后可平仓/);
+  await assert.rejects(() => call(a.profile.id, Object.assign({}, close, { tick_time: "2026-12-08T01:00:00Z" })), /行情不是最新的/);
+  await assert.rejects(() => call(a.profile.id, Object.assign({}, close, { expected_receive_cents: 1 })), /价格已更新/);
+
+  const before = await ledger.supplyTotals(db);
+  const r = ledger.asObj((await call(a.profile.id, close)).rows[0].r);
+  const js = T.closeQuote(Object.assign({}, pos, { strike: 100 }), 104, 0.3, "2026-12-08");
+  assert.equal(Number(r.value_cents), js.value_cents);
+  assert.equal(Number(r.fee_cents), js.fee_cents);
+  assert.equal(Number(r.fee_cents), 60000); // 0.2% × 300,000
+  assert.equal(Number(r.receive_cents), js.receive_cents);
+  assert.equal(Number(r.pnl_cents), js.receive_cents - Number(pos.premium_cents));
+  assert.equal(r.position.close_type, "early");
+  assert.equal(r.position.status, "settled");
+  const after = await ledger.supplyTotals(db);
+  assert.equal(after.ok, true);
+  assert.equal(after.burned_cents - before.burned_cents, Number(r.burned_cents));
+  assert.equal(after.minted_cents - before.minted_cents, Number(r.minted_cents));
+  const acct = (await db.query("SELECT balance_cents, escrow_cents FROM app.accounts WHERE user_id = $1", [a.profile.id])).rows[0];
+  assert.equal(Number(acct.escrow_cents), 0);
+
+  const entries = Number((await db.query("SELECT count(*) AS n FROM app.ledger_entries")).rows[0].n);
+  const again = ledger.asObj((await call(a.profile.id, close)).rows[0].r);
+  assert.equal(again.already, true);
+  assert.equal(Number(again.receive_cents), Number(r.receive_cents));
+  assert.equal(Number((await db.query("SELECT count(*) AS n FROM app.ledger_entries")).rows[0].n), entries);
+  const acct2 = (await db.query("SELECT balance_cents FROM app.accounts WHERE user_id = $1", [a.profile.id])).rows[0];
+  assert.equal(Number(acct2.balance_cents), Number(acct.balance_cents));
+});
+
+test("SQL close_position below premium burns the shortfall; expiry settle tags close_type", async () => {
+  const db = await freshDb();
+  const a = await ledger.ensureUser(db, { email: "loss@example.com" });
+  const pos = await placeTestOrder(db, a.profile.id, { side: "put" });
+  const at = "2026-12-08T02:00:00Z";
+  const r = ledger.asObj((await db.query("SELECT app.close_position($1, $2, $3::jsonb) AS r", [
+    a.profile.id, pos.id, JSON.stringify({ price: 130, sigma: 0.3, tick_time: at, as_of: at }),
+  ])).rows[0].r);
+  assert.ok(Number(r.value_cents) < Number(pos.premium_cents));
+  assert.equal(Number(r.minted_cents), 0);
+  assert.equal(Number(r.receive_cents) >= 0, true);
+  assert.equal((await ledger.supplyTotals(db)).ok, true);
+
+  const p2 = await placeTestOrder(db, a.profile.id, { tenor: 15, expiry_date: "2026-12-22" });
+  const s = ledger.asObj((await db.query("SELECT app.settle_position($1, $2::jsonb) AS r", [p2.id, JSON.stringify({ price: 101, settle_date: "2026-12-22" })])).rows[0].r);
+  assert.equal(s.position.close_type, "expiry");
+});

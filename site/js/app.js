@@ -1100,6 +1100,7 @@
       + "<h3>能买哪些股票</h3><p>A股：近20个交易日平均每天成交 1 亿元以上，不含 ST、上市不满半年和停牌的股票；港股、美股：近20日平均每天成交 1 亿港元 / 1 亿美元以上，各取成交最活跃的 300 只；另加沪深300、恒生指数、纳斯达克100、标普500 等指数基金。名单每个交易日收盘后自动更新；掉出名单的股票不能再新开仓，已有持仓照常到期结算。</p>"
       + "<p>例：波动率 = 24%、15 天 → 权利金 2.10%。名义 10,000 → 权利金 210.18，手续费 20.00，合计支付 230.18。</p>"
       + "<h3>手续费</h3><p>名义本金的 0.2%，下单时立即销毁，不退。</p>"
+      + "<h3>提前平仓</h3><p>到期前随时可以在持仓里点「立即平仓」，按当前价值卖回给系统：当前价值用期权公式算（利率按 0，不含 8% 加价），再扣名义本金 0.2% 的手续费（销毁），剩下的马上回到余额。拿回的比权利金多，多出来的由系统增发；比权利金少，差额销毁。登录账户只能在这只股票开盘时平仓，价格由服务器现取；休市时按钮会显示「休市中，开盘后可平仓」。</p>"
       + "<h3>到期赚多少</h3><p>看涨赔付 = 名义 × max(结算价 / 行权价 − 1, 0)；看跌赔付 = 名义 × max(1 − 结算价 / 行权价, 0)。最大亏损就是合计支付（权利金 + 手续费）。</p>"
       + "<h3>发行、库存和手续费</h3><p>太空币初始发行 10 亿枚，存在系统库存里。开户从库存拨入 100 万枚，不再另外增发。客户赚了，系统增发赔付；亏了，销毁亏损的权利金。手续费下单时立即销毁，不退。净值 = 储备 1,000 万 USDT ÷ 流通量，起始 0.01 USDT/枚。机器人和真人都计入流通量。</p>"
       + "<h3>太空币计价</h3><p>股价 1:1 记为太空币，不换汇：茅台 1000 元 = 1000 太空币，腾讯 700 港元 = 700 太空币，英伟达 500 美元 = 500 太空币。</p>"
@@ -1109,96 +1110,334 @@
       + '。</p><button type="button" class="ghost" data-action="reload-market">刷新快照</button>'
       + (isLive()
         ? "<h3>账户</h3><p>登录后，余额和持仓记在统一账本。到期由系统自动结算。本机试用不会写进总账。</p>"
-        : "<h3>测试</h3><p>试用模式下，持仓里的「模拟快进」可以不等到期，假设股价涨跌 0 / ±5% / ±10% 立刻结算，看增发和销毁怎么走。登录后的真实仓位不会出现这个按钮。</p>")
+        : "<h3>测试</h3><p>试用模式下，持仓卡片底部「更多」里的「模拟快进」可以不等到期，假设股价涨跌 0 / ±5% / ±10% 立刻结算，看增发和销毁怎么走。登录后的真实仓位不会出现这个按钮。</p>")
       + '<p class="muted">模拟游戏，虚拟币，不涉及真钱。'
       + (isLive() ? "你现在用的是登录账户。" : "试用存档只保存在这台手机的浏览器里。")
       + "</p>"
       + "</section>";
   }
 
-  function renderOpenPosition(p) {
+  // ---------- positions (持仓) ----------
+  var posTab = "open"; // open | ended
+  var MAX_TICK_AGE_MS = 20 * 60000;
+
+  function findPosition(id) {
+    var out = null;
+    state.positions.forEach(function (p) { if (String(p.id) === String(id)) out = p; });
+    return out;
+  }
+
+  function pctText(x, digits) {
+    if (!Number.isFinite(x)) return "—";
+    var sign = x > 0 ? "+" : x < 0 ? "−" : "";
+    return sign + Math.abs(x).toFixed(digits == null ? 1 : digits) + "%";
+  }
+
+  function mmdd(iso) {
+    return iso ? String(iso).slice(5, 10) : "";
+  }
+
+  var MARKET_TZ = { CN: "Asia/Shanghai", HK: "Asia/Hong_Kong", US: "America/New_York" };
+
+  /** Exchange-local MM-DD of a tick time, falling back to the snapshot close date. */
+  function closeDateLabel(u) {
+    if (u && u.price_time) {
+      try {
+        var parts = new Intl.DateTimeFormat("en-CA", { timeZone: MARKET_TZ[u.market] || "Asia/Shanghai", month: "2-digit", day: "2-digit" }).format(new Date(u.price_time));
+        if (/\d\d-\d\d/.test(parts)) return parts;
+      } catch (e) { /* fall through */ }
+    }
+    return mmdd(u && u.as_of);
+  }
+
+  function marketOpenNow(marketId) {
+    var s = T.marketSession(marketId, new Date());
+    return !!(s && s.open);
+  }
+
+  /** Everything the card and the close sheet need, from the latest quote on screen. */
+  function positionView(p) {
     var u = underlyingBySymbol(p.symbol);
     var spot = u && u.price > 0 ? u.price : null;
     var sigma = u && u.sigma > 0 ? u.sigma : p.sigma;
     var today = todayLocal();
     var daysLeft = T.daysBetween(today, p.expiry_date);
-    var mtm = spot && sigma > 0 ? T.markCents(p, spot, sigma, today) : null;
-    var html = '<article class="card pos-open" data-symbol="' + esc(p.symbol) + '" data-pos="' + esc(p.id) + '">';
-    html += '<div class="pos-title">' + esc(p.name) + " · " + sideLabel(p.side) + " · " + p.tenor + "天</div>";
-    html += '<div class="meta">' + esc(p.symbol) + " · 开仓 " + esc(positionOpenedLabel(p)) + " · 单号 " + esc(shortOrderNo(p)) + "</div>";
-    html += '<div class="kv">'
+    var opened = p.opened_on || String(p.opened_at || "").slice(0, 10) || today;
+    var totalDays = Math.max(T.daysBetween(opened, p.expiry_date), 1);
+    var elapsed = Math.min(Math.max((totalDays - Math.max(daysLeft, 0)) / totalDays, 0), 1);
+    var v = { u: u, spot: spot, sigma: sigma, today: today, daysLeft: daysLeft, elapsed: elapsed, open: u ? marketOpenNow(u.market || p.market) : marketOpenNow(p.market) };
+    if (spot && sigma > 0) {
+      v.mark = T.markCents(p, spot, sigma, today);
+      v.pnl = v.mark - p.premium_cents;
+      v.pnlPct = p.premium_cents > 0 ? v.pnl / p.premium_cents * 100 : 0;
+      v.dist = (spot / p.strike - 1) * 100;
+      v.itm = p.side === "call" ? spot > p.strike : spot < p.strike;
+      v.close = T.closeQuote ? T.closeQuote(p, spot, sigma, today) : null;
+    }
+    var tickMs = u && u.price_time ? Date.parse(u.price_time) : NaN;
+    v.fresh = !!(u && u.live && Number.isFinite(tickMs) && Date.now() - tickMs < MAX_TICK_AGE_MS);
+    v.priceLabel = v.open ? (u && u.live ? (u.live_delayed ? "现价 · 延迟" : "现价") : "现价") : "收盘价 " + closeDateLabel(u);
+    return v;
+  }
+
+  /** Horizontal price track: shaded = the side that pays at expiry, dashed = strike, dot = price. */
+  function renderTrack(p, v) {
+    if (!v.spot) return '<div class="track none"><span class="muted">还没取到现价</span></div>';
+    var half = Math.max(6, Math.abs(v.dist) * 1.35);
+    var pos = 50 + (v.dist / half) * 50;
+    pos = Math.min(Math.max(pos, 4), 96);
+    var cls = v.itm ? "itm" : v.dist === 0 ? "atm" : "otm";
+    var word = v.dist > 0 ? "高" : v.dist < 0 ? "低" : "等于";
+    var distText = v.dist === 0 ? "现价等于行权价" : "现价比行权价" + word + " " + pctText(v.dist, 1);
+    var hint = v.itm ? "在赚钱一侧" : v.dist === 0 ? "正好在行权价" : (p.side === "call" ? "要涨过行权价才有赔付" : "要跌破行权价才有赔付");
+    return '<div class="track ' + p.side + " " + cls + '">'
+      + '<div class="track-bar" aria-hidden="true">'
+      + '<span class="pay-zone"></span><span class="strike-line"></span>'
+      + '<span class="dot" style="left:' + pos.toFixed(1) + '%"></span>'
+      + "</div>"
+      + '<div class="track-text"><b class="dist">' + esc(distText) + '</b><span class="hint">' + esc(hint) + "</span></div>"
+      + "</div>";
+  }
+
+  function closeButton(p, v) {
+    if (v.daysLeft < 0) return '<p class="close-note">已到期，等收盘价自动结算</p>';
+    if (!v.spot || v.close == null || !v.close.ok) return '<button type="button" class="close-btn" disabled>取不到现价，暂不能平仓</button>';
+    if (isLive() && !v.open) {
+      return '<button type="button" class="close-btn" disabled>休市中，开盘后可平仓</button>';
+    }
+    if (isLive() && !v.fresh) {
+      return '<button type="button" class="close-btn" disabled>等最新行情…</button>';
+    }
+    return '<button type="button" class="close-btn" data-action="close-ask" data-value="' + esc(p.id) + '">立即平仓 · 可拿回 ' + coins(v.close.receive_cents) + "</button>";
+  }
+
+  function posHeadHtml(p, big, pct, cls) {
+    return '<div class="pos-head">'
+      + '<div class="pos-id"><div class="pos-name">' + esc(p.name)
+      + ' <span class="side-tag ' + p.side + '">' + sideLabel(p.side) + "</span>"
+      + ' <span class="tenor-tag">' + p.tenor + "天</span></div>"
+      + '<div class="meta">' + esc(p.symbol) + " · " + esc(positionOpenedLabel(p)) + " 开仓 · " + esc(shortOrderNo(p)) + "</div></div>"
+      + '<div class="pos-big ' + cls + '"><div class="v">' + big + '</div><div class="pct">' + pct + "</div></div>"
+      + "</div>";
+  }
+
+  function openCardBody(p) {
+    var v = positionView(p);
+    var hasMark = v.mark != null;
+    var html = posHeadHtml(p, hasMark ? esc(signedCoins(v.pnl)) : "—", hasMark ? esc(pctText(v.pnlPct, 1)) : "浮动盈亏", hasMark ? pnlClass(v.pnl) : "flat");
+    html += renderTrack(p, v);
+    html += '<div class="kv2">'
       + "<div><span class=\"k\">名义</span><b>" + coins(p.notional_cents) + "</b></div>"
       + "<div><span class=\"k\">权利金</span><b>" + coins(p.premium_cents) + "</b></div>"
       + "<div><span class=\"k\">行权价</span><b>" + price(p.strike) + "</b></div>"
-      + "<div><span class=\"k\">现价</span><b class=\"pos-spot\">" + (spot ? price(spot) : "—") + "</b></div>"
-      + "<div><span class=\"k\">到期</span><b>" + esc(p.expiry_date) + "</b></div>"
-      + "<div><span class=\"k\">剩余</span><b>" + (daysLeft >= 0 ? daysLeft + " 天" : "已过期") + "</b></div>";
-    if (mtm != null) {
-      var pnl = mtm - p.premium_cents;
-      html += "<div><span class=\"k\">估值</span><b class=\"pos-mtm\">" + coins(mtm) + "</b></div>"
-        + "<div><span class=\"k\">浮动盈亏</span><b class=\"pos-pnl " + pnlClass(pnl) + "\">" + coins(pnl, true) + "</b></div>";
-    }
-    html += "</div>";
-    if (daysLeft < 0) {
-      html += '<p class="muted hint">已过到期日。行情里出现到期日或之后的收盘价时会自动结算；休市就顺延到下一笔收盘。</p>';
-    } else {
-      html += '<p class="muted hint">估值用期权定价公式、利率按 0，不含 8% 保证金，只供参考。现价还在行权价附近时，估值会低于权利金，差额主要是这 8%。真正结算只看到期收盘价。</p>';
-    }
+      + "<div><span class=\"k\">" + esc(v.priceLabel) + "</span><b>" + (v.spot ? price(v.spot) : "—") + "</b></div>"
+      + '<div class="span2"><span class="k">到期 ' + esc(mmdd(p.expiry_date)) + "</span><b>" + (v.daysLeft >= 0 ? "剩 " + v.daysLeft + " 天" : "已到期") + "</b>"
+      + '<span class="time-bar" aria-hidden="true"><i style="width:' + (v.elapsed * 100).toFixed(0) + '%"></i></span></div>'
+      + "<div><span class=\"k\">当前价值</span><b>" + (hasMark ? coins(v.mark) : "—") + "</b></div>"
+      + "</div>";
+    html += '<div class="close-row">' + closeButton(p, v) + "</div>";
+    return { html: html, v: v };
+  }
+
+  function renderOpenPosition(p) {
+    var body = openCardBody(p);
+    var html = '<article class="card pos-card pos-open" data-symbol="' + esc(p.symbol) + '" data-pos="' + esc(p.id) + '">';
+    html += '<div class="pos-live">' + body.html + "</div>";
     if (!isLive()) {
-      html += '<button type="button" class="test-btn" data-action="test-settle" data-value="' + esc(p.id) + '"'
-        + (spot ? "" : " disabled") + ">模拟快进 / 立即结算（可假设涨跌）</button>";
-      html += '<p class="muted hint">测试按钮：不等 15 天或 30 天，现在就结算；可以假设股价涨跌几个百分点，看增发 / 销毁怎么走。</p>';
-    } else if (daysLeft < 0) {
-      html += '<p class="muted hint">到期后由系统自动结算，记入统一账本。</p>';
+      html += '<details class="pos-more"><summary>更多</summary>'
+        + '<button type="button" class="ghost small" data-action="test-settle" data-value="' + esc(p.id) + '"' + (body.v.spot ? "" : " disabled") + ">模拟快进：假设涨跌，立刻按到期结算（测试）</button>"
+        + "</details>";
     }
     html += "</article>";
     return html;
   }
 
+  function endedLabel(p) {
+    if (p.status === "refunded") return "已退回";
+    if (p.close_type === "early") return "提前平仓";
+    if (p.test_settle || p.close_type === "test") return "测试结算";
+    return "到期结算";
+  }
+
   function renderSettled(p) {
+    var label = endedLabel(p);
+    var html = '<article class="card pos-card pos-ended">';
     if (p.status === "refunded") {
-      return '<article class="card"><div class="badges"><span class="badge badge-stale">已退回</span></div>'
-        + '<div class="pos-title">' + esc(p.name) + " · " + sideLabel(p.side) + " · " + p.tenor + "天</div>"
-        + '<div class="kv"><div><span class="k">退回权利金</span><b>' + coins(p.premium_cents) + "</b></div></div>"
+      html += posHeadHtml(p, esc(signedCoins(0)), '<span class="end-tag">已退回</span>', "flat");
+      html += '<div class="kv2"><div><span class="k">退回权利金</span><b>' + coins(p.premium_cents) + "</b></div></div>"
         + '<p class="muted hint">' + esc(p.refund_reason || "标的已下架") + "。手续费下单时已销毁，不退。</p></article>";
+      return html;
     }
-    var html = '<article class="card">';
-    html += '<div class="badges">';
-    if (p.test_settle) html += '<span class="badge badge-test">测试结算</span>';
-    else html += '<span class="badge">到期结算</span>';
-    html += "</div>";
-    html += '<div class="pos-title">' + esc(p.name) + " · " + sideLabel(p.side) + " · " + p.tenor + "天</div>";
-    html += '<div class="kv">'
+    var pnl = Number(p.pnl_cents || 0);
+    var pct = p.premium_cents > 0 ? pnl / p.premium_cents * 100 : 0;
+    html += posHeadHtml(p, esc(signedCoins(pnl)), esc(pctText(pct, 1)) + ' <span class="end-tag ' + (p.close_type === "early" ? "early" : "") + '">' + label + "</span>", pnlClass(pnl));
+    var early = p.close_type === "early";
+    var got = early ? Number(p.close_value_cents || 0) - Number(p.close_fee_cents || 0) : Number(p.payoff_cents || 0);
+    html += '<div class="kv2">'
+      + "<div><span class=\"k\">权利金</span><b>" + coins(p.premium_cents) + "</b></div>"
+      + "<div><span class=\"k\">拿回</span><b>" + coins(got) + "</b></div>"
       + "<div><span class=\"k\">行权价</span><b>" + price(p.strike) + "</b></div>"
-      + "<div><span class=\"k\">结算价</span><b>" + price(p.settle_price) + "</b></div>"
-      + "<div><span class=\"k\">赔付</span><b>" + coins(p.payoff_cents) + "</b></div>"
-      + "<div><span class=\"k\">净盈亏</span><b class=\"" + pnlClass(p.pnl_cents) + "\">" + coins(p.pnl_cents, true) + "</b></div>"
-      + "</div>";
-    html += '<p class="muted hint">' + esc(p.settle_date || "") + (p.test_settle ? " · 测试结算" + (p.sim_move_pct ? "（假设" + (p.sim_move_pct > 0 ? "涨 " : "跌 ") + Math.abs(p.sim_move_pct) + "%）" : "（按最新收盘价）") : " · 到期日或之后的第一笔收盘") + "</p>";
-    html += "</article>";
+      + "<div><span class=\"k\">" + (early ? "平仓价" : "结算价") + "</span><b>" + price(Number(p.settle_price)) + "</b></div>";
+    if (early) {
+      html += "<div><span class=\"k\">平仓时价值</span><b>" + coins(p.close_value_cents) + "</b></div>"
+        + "<div><span class=\"k\">平仓手续费</span><b>" + coins(p.close_fee_cents) + "</b></div>";
+    }
+    html += "</div>";
+    var when = esc(p.settle_date || "");
+    if (early) when += " · 剩 " + Math.max(T.daysBetween(p.settle_date || todayLocal(), p.expiry_date), 0) + " 天时平掉";
+    else if (p.test_settle) when += " · 测试结算" + (p.sim_move_pct ? "（假设" + (p.sim_move_pct > 0 ? "涨 " : "跌 ") + Math.abs(p.sim_move_pct) + "%）" : "（按最新收盘价）");
+    else when += " · 到期日或之后的第一笔收盘";
+    html += '<p class="muted hint">' + when + "</p></article>";
     return html;
+  }
+
+  function positionsSummary(open) {
+    var value = 0;
+    var premium = 0;
+    var pnl = 0;
+    var priced = 0;
+    open.forEach(function (p) {
+      var v = positionView(p);
+      premium += p.premium_cents;
+      if (v.mark != null) { value += v.mark; pnl += v.pnl; priced += 1; }
+    });
+    var pct = premium > 0 ? pnl / premium * 100 : 0;
+    return '<div class="pos-summary">'
+      + '<div><span class="k">持仓</span><b>' + open.length + " 笔</b></div>"
+      + '<div><span class="k">总价值</span><b>' + (priced ? coins(value) : "—") + "</b></div>"
+      + '<div><span class="k">总浮动盈亏</span><b class="' + pnlClass(pnl) + '">' + (priced ? esc(signedCoins(pnl)) + ' <small>' + esc(pctText(pct, 1)) + "</small>" : "—") + "</b></div>"
+      + "</div>";
   }
 
   function renderPositions() {
     var open = state.positions.filter(function (p) { return p.status === "open"; });
-    var settled = state.positions.filter(function (p) { return p.status === "settled" || p.status === "refunded"; }).slice(0, 20);
-    var html = '<section class="panel intro">'
-      + "<p>未到期的仓位停在这里。行情文件里一旦有到期日或更晚的收盘价，打开页面就会自动结算。</p>";
-    if (open.length) {
-      html += '<p class="muted">每笔持仓上的「模拟快进」是测试用的：不用干等半个月，还能假设涨跌，看增发和销毁。</p>';
+    var ended = state.positions.filter(function (p) { return p.status === "settled" || p.status === "refunded"; });
+    ended.sort(function (a, b) { return String(b.settled_at || b.refunded_at || "").localeCompare(String(a.settled_at || a.refunded_at || "")); });
+    ended = ended.slice(0, 30);
+    var html = '<div class="pos-tabs" role="tablist">'
+      + '<button type="button" role="tab" class="' + (posTab === "open" ? "on" : "") + '" data-action="pos-tab" data-value="open" aria-selected="' + (posTab === "open") + '">持仓中 ' + open.length + "</button>"
+      + '<button type="button" role="tab" class="' + (posTab === "ended" ? "on" : "") + '" data-action="pos-tab" data-value="ended" aria-selected="' + (posTab === "ended") + '">已结束 ' + ended.length + "</button>"
+      + "</div>";
+    if (posTab === "ended") {
+      if (!ended.length) html += '<section class="card empty">还没有结束的仓位。到期结算或提前平仓后会出现在这里。</section>';
+      ended.forEach(function (p) { html += renderSettled(p); });
+      return html;
     }
-    html += "</section>";
     if (!open.length) {
-      html += '<section class="card empty">还没有未平仓。去行情里挑一只，下一笔 15 天或 30 天的平值期权。'
+      return html + '<section class="card empty">还没有持仓。去首页挑一只股票，买 15 天或 30 天的看涨 / 看跌。'
         + '<div class="card-actions"><button type="button" class="primary" data-action="goto" data-value="">去首页挑股票</button></div></section>';
-    } else {
-      open.forEach(function (p) { html += renderOpenPosition(p); });
     }
-    if (settled.length) {
-      html += '<h2 class="section">已结算</h2>';
-      settled.forEach(function (p) { html += renderSettled(p); });
-    }
+    html += '<div id="pos-summary">' + positionsSummary(open) + "</div>";
+    html += '<details class="pos-help"><summary>说明</summary>'
+      + "<p>红色 = 赚，绿色 = 亏。浮动盈亏 = 当前价值 − 权利金（下单手续费不算在内）。</p>"
+      + "<p>价格条：虚线是行权价，圆点是现价，浅色一侧是到期能拿赔付的方向。</p>"
+      + "<p>当前价值按期权公式估算，不含下单时的 8% 加价，所以刚买时会比权利金低一点。</p>"
+      + "<p>立即平仓：按当前价值卖回给系统，扣 0.2% 名义手续费（销毁），剩下的马上回到余额。"
+      + (isLive() ? "只能在这只股票开盘时平仓，按服务器取到的最新价算。" : "试用版休市时按最近收盘价算。") + "</p>"
+      + "<p>不平仓就等到期，按到期日收盘价自动结算。</p>"
+      + "</details>";
+    open.forEach(function (p) { html += renderOpenPosition(p); });
     return html;
+  }
+
+  function patchPositionCards() {
+    var open = state.positions.filter(function (p) { return p.status === "open"; });
+    document.querySelectorAll(".pos-open[data-pos]").forEach(function (el) {
+      var p = findPosition(el.getAttribute("data-pos"));
+      if (!p || p.status !== "open") return;
+      var box = el.querySelector(".pos-live");
+      if (box) box.innerHTML = openCardBody(p).html;
+    });
+    var sum = document.getElementById("pos-summary");
+    if (sum) sum.innerHTML = positionsSummary(open);
+    if (closeCtl.id != null && !busy && !document.getElementById("sheet").hidden) refreshCloseSheet();
+  }
+
+  // ---------- 立即平仓 ----------
+  var closeCtl = { id: null, receive: null };
+
+  function closeSheetBody(p, v) {
+    var q = v.close;
+    var html = '<div class="close-sum">'
+      + '<div class="k">可拿回</div><div class="close-get">' + coins(q.receive_cents) + "</div>"
+      + '<div class="close-pnl ' + pnlClass(q.pnl_cents) + '">这笔' + (q.pnl_cents >= 0 ? "赚 " : "亏 ") + esc(formatCoins(Math.abs(q.pnl_cents))) + " · " + esc(pctText(q.pnl_pct, 1)) + "</div>"
+      + "</div>"
+      + '<div class="kv2 close-kv">'
+      + "<div><span class=\"k\">当前价值</span><b>" + coins(q.value_cents) + "</b></div>"
+      + "<div><span class=\"k\">手续费 0.2%</span><b>−" + esc(formatCoins(q.fee_cents)) + COIN_ICON + "</b></div>"
+      + "<div><span class=\"k\">当初权利金</span><b>" + coins(p.premium_cents) + "</b></div>"
+      + "<div><span class=\"k\">" + esc(v.priceLabel) + "</span><b>" + price(v.spot) + "</b></div>"
+      + "</div>"
+      + '<p class="muted hint">' + esc(p.name) + " " + sideLabel(p.side) + " · 剩 " + Math.max(v.daysLeft, 0) + " 天。"
+      + (isLive() ? "确认时按服务器取到的最新价成交，价格变动较大会请你再确认一次。" : "试用版，按页面上的最新价成交，不写入总账。")
+      + (q.pnl_cents >= 0 ? "高出权利金的部分由系统增发。" : "低于权利金的部分会被销毁。") + "</p>";
+    return html;
+  }
+
+  function refreshCloseSheet() {
+    var p = findPosition(closeCtl.id);
+    if (!p || p.status !== "open") return;
+    var v = positionView(p);
+    if (!v.close || !v.close.ok) return;
+    closeCtl.receive = v.close.receive_cents;
+    document.getElementById("sheet-body").innerHTML = closeSheetBody(p, v);
+    var btn = document.getElementById("sheet-confirm");
+    if (btn && !busy) btn.textContent = "确认平仓";
+  }
+
+  function askClose(id) {
+    var p = findPosition(id);
+    if (!p || p.status !== "open") { toast("这笔持仓已经结束"); return; }
+    var v = positionView(p);
+    if (!v.close || !v.close.ok) { toast((v.close && v.close.error) || "取不到现价，暂不能平仓"); return; }
+    if (isLive() && !v.open) { toast("休市中，开盘后可平仓"); return; }
+    closeCtl.id = p.id;
+    closeCtl.receive = v.close.receive_cents;
+    openSheet("立即平仓", closeSheetBody(p, v), "确认平仓", function () { confirmClose(p.id); });
+  }
+
+  function afterClosed(receive, pnl) {
+    closeCtl.id = null;
+    closeSheet();
+    render();
+    toast("已平仓，拿回 " + formatCoins(receive) + " 太空币（" + (pnl >= 0 ? "赚 " : "亏 ") + formatCoins(Math.abs(pnl)) + "）· 已移到「已结束」");
+  }
+
+  function confirmClose(id) {
+    if (busy) return;
+    var p = findPosition(id);
+    if (!p || p.status !== "open") { closeSheet(); return; }
+    var v = positionView(p);
+    if (!v.close || !v.close.ok) { toast("取不到现价，暂不能平仓"); return; }
+    var btn = document.getElementById("sheet-confirm");
+    if (!isLive()) {
+      var r = T.closePosition(state, p.id, v.spot, v.sigma, v.today, new Date().toISOString(), v.priceLabel);
+      if (!r.ok) { toast(r.error); return; }
+      save();
+      afterClosed(r.receive_cents, r.pnl_cents);
+      return;
+    }
+    busy = true;
+    if (btn) { btn.disabled = true; btn.textContent = "平仓中…"; }
+    TKB_API.closePosition({ position_id: p.id, expected_receive_cents: closeCtl.receive }).then(function (res) {
+      var j = res.json || {};
+      if (res.status === 200 && j.ok) {
+        var out = j.result || {};
+        return refreshLive().then(function () {
+          busy = false;
+          afterClosed(Number(out.receive_cents || 0), Number(out.pnl_cents || 0));
+        });
+      }
+      busy = false;
+      if (btn) { btn.disabled = false; btn.textContent = "确认平仓"; }
+      if (j.code === "PRICE_CHANGED") { refreshCloseSheet(); toast("价格刚变了，请看一下新的数字再确认"); return; }
+      if (j.code === "MARKET_CLOSED") { closeSheet(); render(); }
+      toast(j.error || "平仓失败");
+    }).catch(function () {
+      busy = false;
+      if (btn) { btn.disabled = false; btn.textContent = "确认平仓"; }
+      toast("网络不通，平仓没有成功，请再试一次");
+    });
   }
 
   function eventTime(ev) {
@@ -1471,8 +1710,18 @@
     return renderHome();
   }
 
+  function measureHead() {
+    var h = document.getElementById("app-head");
+    if (h && h.offsetHeight) document.documentElement.style.setProperty("--head-h", h.offsetHeight + "px");
+  }
+  window.addEventListener("resize", measureHead);
+  if (window.ResizeObserver && document.getElementById("app-head")) {
+    new ResizeObserver(measureHead).observe(document.getElementById("app-head"));
+  }
+
   function render() {
     renderHeader();
+    measureHead();
     var main = document.getElementById("main");
     if (sessionPending && !isLive()) {
       main.innerHTML = '<section class="panel loading-panel"><p>正在登录…</p></section>';
@@ -1498,6 +1747,7 @@
   function closeSheet() {
     document.getElementById("sheet").hidden = true;
     sheetHandler = null;
+    closeCtl.id = null;
     stopOtpTick();
     var confirm = document.getElementById("sheet-confirm");
     if (confirm) confirm.disabled = false;
@@ -1874,27 +2124,7 @@
       ms.innerHTML = marketStamp(hotList(route.market, 40), route.market);
     }
     if (route.view === "order") fillBill();
-    if (route.view === "positions") {
-      document.querySelectorAll(".pos-open[data-pos]").forEach(function (el) {
-        var id = String(el.getAttribute("data-pos") || "");
-        var pos = null;
-        state.positions.forEach(function (p) { if (String(p.id) === id) pos = p; });
-        if (!pos) return;
-        var u = underlyingBySymbol(pos.symbol);
-        var spot = u && u.price > 0 ? u.price : null;
-        var sigma = u && u.sigma > 0 ? u.sigma : pos.sigma;
-        var spotEl = el.querySelector(".pos-spot");
-        if (spotEl) spotEl.innerHTML = spot ? price(spot) : "—";
-        if (spot && sigma > 0) {
-          var mtm = T.markCents(pos, spot, sigma, todayLocal());
-          var pnl = mtm - pos.premium_cents;
-          var mtmEl = el.querySelector(".pos-mtm");
-          var pnlEl = el.querySelector(".pos-pnl");
-          if (mtmEl) mtmEl.innerHTML = coins(mtm);
-          if (pnlEl) { pnlEl.className = "pos-pnl " + pnlClass(pnl); pnlEl.innerHTML = coins(pnl, true); }
-        }
-      });
-    }
+    if (route.view === "positions") patchPositionCards();
     // Rebuild movers rows if the ranking changed, otherwise prices were already patched.
     var box = document.querySelector(".movers .rows");
     if (box && (route.view === "home" || route.view === "market")) {
@@ -2043,6 +2273,8 @@
       return;
     }
     if (action === "test-settle") { if (!isLive()) askTestSettle(Number(value)); return; }
+    if (action === "close-ask") { askClose(value); return; }
+    if (action === "pos-tab") { posTab = value === "ended" ? "ended" : "open"; render(); window.scrollTo(0, 0); return; }
     if (action === "auth") { startAuth(); return; }
     if (action === "logout") { logout(); return; }
     if (action === "reset-ask") { if (!isLive()) askReset(); }
