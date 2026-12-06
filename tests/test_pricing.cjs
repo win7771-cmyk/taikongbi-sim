@@ -39,14 +39,14 @@ assert.strictEqual(T.payoffCents("put", 100, 110, notional), 0);
 assert.strictEqual(T.FEE_RATE, 0.002);
 assert.strictEqual(T.MARGIN, 1.08);
 assert.strictEqual(T.PREMIUM_COEFF, 0.4);
-assert.strictEqual(T.RESERVE_USDT, 1000000);
-assert.strictEqual(T.INITIAL_SUPPLY_COINS, 100000000);
+assert.strictEqual(T.RESERVE_USDT, 100000000);
+assert.strictEqual(T.INITIAL_SUPPLY_COINS, 10000000000);
 assert.strictEqual(T.INITIAL_CLIENT_COINS, 1000000);
 
 const state = T.createState();
-assert.strictEqual(state.supply_cents, T.coinsToCents(100000000));
+assert.strictEqual(state.supply_cents, T.coinsToCents(10000000000));
 assert.strictEqual(state.client_cents, T.coinsToCents(1000000));
-assert.strictEqual(state.system_cents, T.coinsToCents(99000000));
+assert.strictEqual(state.system_cents, T.coinsToCents(9999000000));
 assert.ok(T.identityHolds(state));
 approx(T.nav(state), 0.01, 12);
 
@@ -73,13 +73,15 @@ const won = T.settlePosition(state, opened.position.id, 110, "2026-12-19", "2026
 assert.strictEqual(won.ok, true);
 assert.strictEqual(won.payoff_cents, 100000);
 assert.strictEqual(won.pnl_cents, 100000 - 21018);
-assert.strictEqual(won.minted_cents, 78982);
-assert.strictEqual(state.minted_cents, 78982);
+assert.strictEqual(won.minted_cents, 0);
+assert.strictEqual(won.paid_from_treasury_cents, 78982);
+assert.strictEqual(state.minted_cents, 0);
 assert.strictEqual(state.burned_cents, 2000);
 assert.strictEqual(state.escrow_cents, 0);
 assert.ok(T.identityHolds(state));
-assert.strictEqual(state.supply_cents, T.coinsToCents(100000000) - 2000 + 78982);
-assert.strictEqual(state.events[0].kind, "mint");
+assert.strictEqual(state.supply_cents, T.coinsToCents(10000000000) - 2000);
+assert.strictEqual(state.system_cents, T.coinsToCents(9999000000) - 78982);
+assert.strictEqual(state.events[0].kind, "transfer");
 
 const lossState = T.createState();
 const put = T.openPosition(lossState, {
@@ -95,12 +97,17 @@ const put = T.openPosition(lossState, {
 assert.strictEqual(put.position.expiry_date, "2027-01-03");
 const lost = T.settlePosition(lossState, put.position.id, 110, "2027-01-03", "2027-01-03T00:00:00Z", true);
 assert.strictEqual(lost.payoff_cents, 0);
-assert.strictEqual(lost.burned_cents, put.quote.premiumCents);
+assert.strictEqual(lost.burned_cents, 0);
+assert.strictEqual(lost.returned_to_treasury_cents, put.quote.premiumCents);
 assert.strictEqual(lost.position.test_settle, true);
 assert.ok(T.identityHolds(lossState));
 assert.strictEqual(
   lossState.supply_cents,
-  T.coinsToCents(100000000) - put.quote.feeCents - put.quote.premiumCents
+  T.coinsToCents(10000000000) - put.quote.feeCents
+);
+assert.strictEqual(
+  lossState.system_cents,
+  T.coinsToCents(9999000000) + put.quote.premiumCents
 );
 assert.ok(T.nav(lossState) > 0.01);
 
@@ -266,7 +273,7 @@ const ls = T.createState();
 const lp = T.openPosition(ls, { symbol: "NVDA", name: "英伟达", side: "call", tenor: 15, notional_cents: notional, strike: 500, sigma: 0.5, sigma_source: "iv" }, "2026-12-04T00:00:00Z", "2026-12-04");
 const lr = T.settlePosition(ls, lp.position.id, 550, "2026-12-04", "2026-12-04T01:00:00Z", true, "测试结算（假设涨 10%）");
 assert.strictEqual(lr.payoff_cents, T.coinsToCents(1000));
-assert.ok(ls.events[0].note.indexOf("假设涨 10%") !== -1 && ls.events[0].kind === "mint");
+assert.ok(ls.events[0].note.indexOf("假设涨 10%") !== -1 && ls.events[0].kind === "transfer");
 assert.ok(T.identityHolds(ls));
 console.log("1:1 coins, search, stock list, refunds ok");
 

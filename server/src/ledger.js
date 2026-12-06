@@ -44,6 +44,9 @@ async function supplyTotals(db) {
   const circulating = Number(row.circulating_cents || 0);
   const balances = Number(row.balance_cents || 0);
   const escrow = Number(row.escrow_cents || 0);
+  const treasury = Number(row.treasury_cents || 0);
+  const clientEquity = Number(row.client_equity_cents || 0);
+  const reserve = Number(row.reserve_usdt || 0);
   return {
     issued_cents: issued,
     minted_cents: minted,
@@ -51,7 +54,10 @@ async function supplyTotals(db) {
     circulating_cents: circulating,
     balance_cents: balances,
     escrow_cents: escrow,
-    ok: circulating === balances + escrow,
+    treasury_cents: treasury,
+    client_equity_cents: clientEquity,
+    reserve_usdt: reserve,
+    ok: circulating === balances + escrow && issued === circulating + burned && treasury >= 0,
   };
 }
 

@@ -31,8 +31,10 @@ async function settleOne(db, position, settlePrice, settleDate, howLabel, tick) 
     position: r.position,
     payoff_cents: Number(r.payoff_cents),
     pnl_cents: Number(r.pnl_cents),
-    minted_cents: Number(r.minted_cents),
-    burned_cents: Number(r.burned_cents),
+    minted_cents: Number(r.minted_cents || 0),
+    burned_cents: Number(r.burned_cents || 0),
+    paid_from_treasury_cents: Number(r.paid_from_treasury_cents || 0),
+    returned_to_treasury_cents: Number(r.returned_to_treasury_cents || 0),
   };
 }
 
