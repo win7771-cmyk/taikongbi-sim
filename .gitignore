@@ -9,3 +9,4 @@ site/data/*.json.tmp
 server/.data/
 server/.env
 site/js/config.local.js
+supabase/.temp/
