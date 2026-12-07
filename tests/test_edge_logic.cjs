@@ -384,6 +384,38 @@ test("exchange Edge handler: auth, preview, request id, forwards to tk_exchange,
   assert.equal((await changed.json()).code, "PRICE_CHANGED");
 });
 
+test("place_order: a move under 0.5% fills at the server price; the SQL check gets the server price", async () => {
+  const { handlePlaceOrder } = await loadHandler();
+  const market = { underlyings: [{ symbol: "600519.SS", name: "贵州茅台", market: "CN", sigma: 0.24, sigma_source: "rv", price: 1500, prev_close: 1490 }] };
+  const mkReq = (expected) => new Request("https://example.com/place_order", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + tokenFor({ sub: "00000000-0000-4000-8000-000000000001", role: "authenticated" }) },
+    body: JSON.stringify({ symbol: "600519.SS", side: "call", tenor: 15, notional_cents: 10000 * 100, expected_price: expected }),
+  });
+  const saved = [process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY];
+  process.env.SUPABASE_URL = "https://db.test";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "test-only";
+  try {
+    const sent = [];
+    const fetchImpl = async (url, init) => {
+      sent.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ ok: true, position: { strike: 1500 } }), { status: 200 });
+    };
+    const ok = await handlePlaceOrder(mkReq(1496), { market, priceBySymbol: { "600519.SS": 1500 }, fetchImpl });
+    assert.equal(ok.status, 200);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].p_order.expected_price, 1500);
+    assert.equal(sent[0].p_order.strike, 1500);
+    const moved = await handlePlaceOrder(mkReq(1490), { market, priceBySymbol: { "600519.SS": 1500 }, fetchImpl });
+    assert.equal(moved.status, 409);
+    assert.equal((await moved.json()).code, "PRICE_CHANGED");
+    assert.equal(sent.length, 1);
+  } finally {
+    process.env.SUPABASE_URL = saved[0] || "";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = saved[1] || "";
+  }
+});
+
 test("T-11 place_order maps a database risk-limit rejection to 422 RISK_LIMIT with the Chinese message", async () => {
   const { handlePlaceOrder } = await loadHandler();
   const market = { underlyings: [{ symbol: "600519.SS", name: "贵州茅台", market: "CN", sigma: 0.24, sigma_source: "rv", price: 1500, prev_close: 1490 }] };

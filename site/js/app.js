@@ -1364,6 +1364,13 @@
     note.innerHTML = "权利金 " + coins(q.premiumCents) + " + 手续费 " + coins(q.feeCents) + " · 最多亏这么多";
   }
 
+  // Orders: the premium rate does not depend on the price (always at the money), so a move
+  // under 0.5% between the page and the server just fills at the newest price.
+  function pricesMoved(a, b) {
+    if (!(a > 0) || !(b > 0)) return a !== b;
+    return Math.abs(a - b) / Math.max(a, b) > 0.005;
+  }
+
   function pricesDiffer(a, b) {
     if (!(a > 0) || !(b > 0)) return a !== b;
     return Math.abs(a - b) / Math.max(a, b) > 1e-6 && Math.abs(a - b) >= 5e-5;
@@ -1425,7 +1432,7 @@
           applyTicks(ticks);
         } catch (ignore) { /* keep the last tick or the snapshot */ }
         var fresh = underlyingBySymbol(draft.symbol);
-        if (fresh && shown && pricesDiffer(fresh.price, shown)) {
+        if (fresh && shown && pricesMoved(fresh.price, shown)) {
           patchVisibleQuotes();
           toast("价格已更新为 " + T.formatPriceCoins(fresh.price) + "，请看一眼费用再支付");
           return;
@@ -2334,7 +2341,7 @@
       closeSheet();
       authStep = null;
       render();
-      toast(verified.json.created ? "欢迎，已从库存拨入 1,000,000 枚" : "欢迎回来");
+      toast(verified.json.created ? "欢迎！已送你 10,000 模拟 USDT，去钱包兑换成太空币再买期权" : "欢迎回来");
     } catch (err) {
       toast(err.message || "登录失败");
     } finally {
