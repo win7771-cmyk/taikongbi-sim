@@ -148,7 +148,7 @@ test("SQL ensure_bots creates 300 marked bot accounts without minting twice", as
   const { rows } = await db.query("SELECT count(*)::int AS n FROM app.profiles WHERE is_bot");
   assert.equal(rows[0].n, 300);
   const board = await db.query("SELECT app.leaderboard() AS r");
-  const list = ledger.asObj(board.rows[0].r);
+  const list = ledger.parseLeaderboard(board.rows[0].r).rows;
   const bots = list.filter((r) => r.is_bot);
   assert.equal(bots.length, 300);
   assert.ok(bots.every((r) => r.display_name && r.group_place >= 1 && r.place >= 1));
@@ -178,7 +178,7 @@ test("SQL bot_runtime pages the roster and leaderboard has combined and group ra
   const head = ledger.asObj(meta.rows[0].r);
   assert.equal(Number(head.total), 300);
   assert.equal((head.bots || []).length, 0);
-  const board = ledger.asObj((await db.query("SELECT app.leaderboard() AS r")).rows[0].r);
+  const board = ledger.parseLeaderboard((await db.query("SELECT app.leaderboard() AS r")).rows[0].r).rows;
   const me = board.find((r) => r.id === human.profile.id);
   assert.ok(me);
   assert.equal(!!me.is_bot, false);
@@ -210,7 +210,7 @@ test("fixed issuance stays 1 billion and the treasury cannot go negative", async
   const after = await db.query("SELECT balance_cents FROM app.accounts WHERE user_id = app.treasury_user_id()");
   assert.equal(Number(after.rows[0].balance_cents), treasuryBefore);
   assert.equal(!!(await db.query("SELECT app.supply_identity_ok() AS ok")).rows[0].ok, true);
-  const board = ledger.asObj((await db.query("SELECT app.leaderboard() AS r")).rows[0].r);
+  const board = ledger.parseLeaderboard((await db.query("SELECT app.leaderboard() AS r")).rows[0].r).rows;
   assert.ok(board.every((row) => row.display_name !== "系统库存"));
 });
 
@@ -316,4 +316,52 @@ test("http_post_service and cron wrappers do not raise when pg_net is missing", 
     ids.push(rows[0].r);
   }
   assert.ok(ids.every((v) => v == null), "expected NULL without pg_net, got " + JSON.stringify(ids));
+});
+
+test("leaderboard ranks by mark-to-market equity, not escrowed premium", async () => {
+  const db = await freshDb();
+  const idle = await ledger.ensureUser(db, { email: "idle@example.com", displayName: "未下单" });
+  const trader = await ledger.ensureUser(db, { email: "trader@example.com", displayName: "有持仓" });
+  const pos = await placeTestOrder(db, trader.profile.id, {
+    tenor: 30, expiry_date: "2027-01-06", strike: 100, sigma: 0.3, notional_cents: 10000 * 100,
+  });
+  // Without a quote, mark falls back to the escrowed premium: equity = signup - fee, PnL = -fee.
+  let payload = ledger.parseLeaderboard((await db.query("SELECT app.leaderboard() AS r")).rows[0].r);
+  let rows = payload.rows;
+  const idleRow = rows.find((r) => r.id === idle.profile.id);
+  const tradeRow = rows.find((r) => r.id === trader.profile.id);
+  assert.equal(Number(idleRow.equity_cents), 100000000);
+  assert.equal(Number(idleRow.pnl_cents), 0);
+  assert.equal(Number(idleRow.open_positions), 0);
+  assert.equal(Number(tradeRow.open_positions), 1);
+  assert.equal(Number(tradeRow.pnl_cents), -Number(pos.fee_cents));
+  assert.equal(Number(tradeRow.equity_cents), 100000000 - Number(pos.fee_cents));
+  assert.ok(Number(idleRow.place) < Number(tradeRow.place), "idle should still rank first at cost");
+
+  // A high spot makes the call valuable; trader should outrank the idle account.
+  const up = await db.query("SELECT app.upsert_mark_quotes($1::jsonb) AS r", [JSON.stringify([
+    { symbol: "600519.SS", market: "CN", price: 130, source: "test" },
+  ])]);
+  assert.equal(ledger.asObj(up.rows[0].r).ok, true);
+  const today = (await db.query("SELECT app.today_beijing()::text AS d")).rows[0].d;
+  const sigmaRow = await db.query(
+    "SELECT COALESCE((SELECT NULLIF(sigma, 0) FROM app.universe WHERE symbol = '600519.SS'), $1::numeric) AS s",
+    [pos.sigma]
+  );
+  const sigma = Number(sigmaRow.rows[0].s);
+  const quote = T.closeQuote(Object.assign({}, pos, { strike: 100, expiry_date: "2027-01-06" }), 130, sigma, today);
+  payload = ledger.parseLeaderboard((await db.query("SELECT app.leaderboard() AS r")).rows[0].r);
+  rows = payload.rows;
+  const t2 = rows.find((r) => r.id === trader.profile.id);
+  const i2 = rows.find((r) => r.id === idle.profile.id);
+  assert.equal(Number(t2.mark_cents), quote.value_cents);
+  assert.equal(Number(t2.equity_cents), 100000000 - Number(pos.fee_cents) - Number(pos.premium_cents) + quote.value_cents);
+  assert.equal(Number(t2.pnl_cents), Number(t2.equity_cents) - 100000000);
+  assert.equal(Number(t2.realized_pnl_cents), -Number(pos.fee_cents));
+  assert.equal(Number(t2.floating_pnl_cents), quote.value_cents - Number(pos.premium_cents));
+  assert.equal(Number(i2.pnl_cents), 0);
+  assert.ok(Number(t2.place) < Number(i2.place), "in-the-money trader should rank first");
+  assert.equal((await ledger.supplyTotals(db)).ok, true);
+  const acct = (await db.query("SELECT balance_cents, escrow_cents FROM app.accounts WHERE user_id = $1", [trader.profile.id])).rows[0];
+  assert.equal(Number(acct.balance_cents) + Number(acct.escrow_cents) + Number(pos.fee_cents), 100000000);
 });
