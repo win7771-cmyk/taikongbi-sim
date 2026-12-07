@@ -35,3 +35,26 @@ console.log("live parse ok", {
   us: parsed.usAAPL.price,
   usTime: parsed.usAAPL.time && parsed.usAAPL.time.toISOString(),
 });
+
+// ---- US extended hours merge (browser) ----
+(function () {
+  const ticks = { AAPL: { price: 345.87, prev: 346.85, time: "2026-12-04T21:00:01.000Z", delayed: false }, MSFT: { price: 450, prev: 449, time: "2026-12-07T07:06:30.000Z", delayed: false } };
+  const list = [{ symbol: "AAPL", market: "US" }, { symbol: "MSFT", market: "US" }, { symbol: "NVDA", market: "US" }];
+  const ext = {
+    AAPL: { price: 345.02, prev: 345.87, time: "2026-12-07T07:04:00.000Z", session: "overnight" },
+    MSFT: { price: 450.1, prev: 450, time: "2026-12-07T07:06:00.000Z", session: "overnight" },
+    NVDA: { price: 137, prev: 138.81, time: "2026-12-07T07:04:00.000Z", session: "overnight" },
+  };
+  const merged = L.mergeExtended(Object.assign({}, ticks), list, ext);
+  assert.strictEqual(merged.AAPL.price, 345.02);
+  assert.strictEqual(merged.AAPL.session, "overnight");
+  assert.strictEqual(merged.AAPL.prev, 345.87);
+  assert.strictEqual(merged.MSFT.price, 450, "Tencent tick is newer, keep it");
+  assert.strictEqual(merged.NVDA.price, 137, "no Tencent tick: extended tick fills in");
+  // 10:00 ET Monday = regular session (Tencent covers it); 02:00 ET and Saturday are not
+  assert.strictEqual(L.extendedWanted(new Date("2026-12-07T15:00:00Z")), false);
+  assert.strictEqual(L.extendedWanted(new Date("2026-12-07T07:00:00Z")), true);
+  assert.strictEqual(L.sessionOfTime(new Date("2026-12-07T07:00:00Z")), "overnight");
+  assert.strictEqual(L.sessionOfTime(new Date("2026-12-07T09:30:00Z")), "pre");
+  console.log("live extended merge ok");
+})();
