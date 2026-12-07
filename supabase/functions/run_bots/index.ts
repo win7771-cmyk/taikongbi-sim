@@ -22,6 +22,23 @@ export function cohortOffset(nowMs, total, batch) {
   return (tick * size) % n;
 }
 
+const CONCURRENCY = 4;
+
+/** Run fn over items with a small worker pool (keeps one bot's items in order via grouping by caller). */
+async function pool(items, n, fn) {
+  let next = 0;
+  const workers = [];
+  for (let w = 0; w < Math.min(n, items.length); w++) {
+    workers.push((async () => {
+      while (next < items.length) {
+        const i = next++;
+        await fn(items[i], i);
+      }
+    })());
+  }
+  await Promise.all(workers);
+}
+
 const MAX_TICK_AGE_ORDER_MS = 30 * 60000;
 const MAX_TICK_AGE_CLOSE_MS = 18 * 60000;
 
@@ -229,33 +246,45 @@ export async function handleRunBots(req, opts) {
     if (d.close) wantClose.push({ pos, q, sigma, row, d });
   });
   wantClose.sort((x, y) => Math.abs(y.d.pnl_pct) - Math.abs(x.d.pnl_pct));
-  for (const c of wantClose.slice(0, maxCloses)) {
-    if (!dryRun && Date.now() - started > TIME_BUDGET_MS * 0.6) { stoppedForTime = true; break; }
-    const rec = { bot_id: c.pos.bot_id, symbol: c.pos.symbol, side: c.pos.side, why: c.d.why, pnl_pct: c.d.pnl_pct };
-    if (dryRun) { closes.push(Object.assign(rec, { dry_run: true, ok: true })); continue; }
-    try {
-      const out = await callRpc("close_position", {
-        p_user_id: c.pos.user_id,
-        p_position_id: c.pos.id,
-        p_close: {
-          price: c.q.price,
-          prev_close: c.q.prev || null,
-          sigma: c.sigma,
-          sigma_source: (c.row && c.row.sigma_source) || "universe",
-          source: c.q.source || "tencent",
-          delayed: !!c.q.delayed,
-          tick_time: c.q.time,
-        },
-      }, options);
-      closes.push(Object.assign(rec, { ok: !!(out && out.ok), receive_cents: out && out.receive_cents != null ? out.receive_cents : null }));
-      const b = botById.get(c.pos.bot_id);
-      if (b) b.open_count = Math.max(0, Number(b.open_count || 0) - 1);
-    } catch (err) {
-      closes.push(Object.assign(rec, { ok: false, error: err.message || "平仓失败" }));
+  const tClose = Date.now();
+  const closeGroups = new Map();
+  wantClose.slice(0, maxCloses).forEach((c) => {
+    if (!closeGroups.has(c.pos.bot_id)) closeGroups.set(c.pos.bot_id, []);
+    closeGroups.get(c.pos.bot_id).push(c);
+  });
+  await pool(Array.from(closeGroups.values()), dryRun ? 1 : CONCURRENCY, async (group) => {
+    for (const c of group) {
+      if (!dryRun && Date.now() - started > TIME_BUDGET_MS * 0.4) { stoppedForTime = true; return; }
+      const rec = { bot_id: c.pos.bot_id, symbol: c.pos.symbol, side: c.pos.side, why: c.d.why, pnl_pct: c.d.pnl_pct };
+      if (dryRun) { closes.push(Object.assign(rec, { dry_run: true, ok: true })); continue; }
+      try {
+        const out = await callRpc("close_position", {
+          p_user_id: c.pos.user_id,
+          p_position_id: c.pos.id,
+          p_close: {
+            price: c.q.price,
+            prev_close: c.q.prev || null,
+            sigma: c.sigma,
+            sigma_source: (c.row && c.row.sigma_source) || "universe",
+            source: c.q.source || "tencent",
+            delayed: !!c.q.delayed,
+            tick_time: c.q.time,
+          },
+        }, options);
+        closes.push(Object.assign(rec, { ok: !!(out && out.ok), receive_cents: out && out.receive_cents != null ? out.receive_cents : null }));
+        const b = botById.get(c.pos.bot_id);
+        if (b) b.open_count = Math.max(0, Number(b.open_count || 0) - 1);
+      } catch (err) {
+        closes.push(Object.assign(rec, { ok: false, error: err.message || "平仓失败" }));
+      }
     }
-  }
+  });
+  const closeMs = Date.now() - tClose;
 
   // ---- stage 2: with live quotes each bot makes its own final call ----
+  const tPlace = Date.now();
+  const jobs = [];
+  let reserved = 0;
   for (const sh of shorts) {
     const bot = sh.bot;
     if (!dryRun && Date.now() - started > TIME_BUDGET_MS) {
@@ -263,18 +292,29 @@ export async function handleRunBots(req, opts) {
       skipped.push({ bot_id: bot.bot_id, reason: "本轮时间到，留到下一批" });
       continue;
     }
-    if (placed.length >= maxPlace) {
+    if (reserved >= maxPlace) {
       skipped.push({ bot_id: bot.bot_id, reason: "本轮下单已达上限" });
       continue;
     }
     const room = Math.max(0, (bot.max_open || limits.max_open_positions || 8) - Number(bot.open_count || 0));
     const planned = finalizeFor(sh, orderQuotes, now, limits);
-    const want = Math.min(planned.orders.length, room, limits.max_new_orders_per_run || 2, maxPlace - placed.length);
+    const want = Math.min(planned.orders.length, room, limits.max_new_orders_per_run || 2, maxPlace - reserved);
     if (!want) {
       skipped.push({ bot_id: bot.bot_id, reason: planned.reason || "这一轮没有单" });
       continue;
     }
-    for (const order of planned.orders.slice(0, want)) {
+    const orders = planned.orders.slice(0, want);
+    reserved += orders.length;
+    jobs.push({ bot, orders });
+  }
+  async function placeJob(job) {
+    const bot = job.bot;
+    for (const order of job.orders) {
+      if (!dryRun && Date.now() - started > TIME_BUDGET_MS) {
+        stoppedForTime = true;
+        skipped.push({ bot_id: bot.bot_id, symbol: order.symbol, reason: "本轮时间到，留到下一批" });
+        continue;
+      }
       const buffer = Number(limits.min_balance_buffer_mult || 1);
       if (bot.balance_cents != null && bot.balance_cents < order.notional_cents * 0.03 * buffer) {
         skipped.push({ bot_id: bot.bot_id, symbol: order.symbol, reason: "余额缓冲不足" });
@@ -315,6 +355,8 @@ export async function handleRunBots(req, opts) {
       }
     }
   }
+  await pool(jobs, dryRun ? 1 : CONCURRENCY, placeJob);
+  const placeMs = Date.now() - tPlace;
 
   const symbols = new Set(placed.map((o) => o.symbol));
   const byMarket = {};
@@ -338,6 +380,7 @@ export async function handleRunBots(req, opts) {
     skipped: skipped.length,
     stopped_for_time: stoppedForTime,
     ms: Date.now() - started,
+    timing_ms: { setup: tClose - started, close: closeMs, place: placeMs },
     orders: placed,
     closes,
     plans: dryRun ? plannedOut : undefined,
