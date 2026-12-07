@@ -969,3 +969,12 @@ main { scroll-margin-top: var(--head-h); }
   .pos-big .v { font-size: 19px; }
   .kv2 { grid-template-columns: 1fr; }
 }
+
+/* ---- T-9: mark-to-market leaderboard ---- */
+
+/* T-9: mark-to-market leaderboard */
+.board-stamp { color: var(--gold-2); font-weight: 700; }
+.board-rank-note { font-size: 12.5px; }
+.admin-table th.num,
+.admin-table td.num { text-align: right; white-space: nowrap; }
+.board-me p.muted { font-size: 12.5px; line-height: 1.45; }
