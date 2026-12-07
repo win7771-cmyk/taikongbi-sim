@@ -84,13 +84,23 @@ async function ensureUser(db, { id, email, adminEmails, displayName, isBot }) {
   };
 }
 
+function parseLeaderboard(raw) {
+  const obj = asObj(raw);
+  if (Array.isArray(obj)) return { rows: obj, meta: {} };
+  const rows = obj && Array.isArray(obj.rows) ? obj.rows : [];
+  return { rows, meta: obj || {} };
+}
+
 async function leaderboard(db) {
   const { rows } = await db.query("SELECT app.leaderboard() AS r");
-  const list = asObj(rows[0].r) || [];
-  return list.map((row) => numFields(row, [
-    "place", "rank", "balance_cents", "escrow_cents", "equity_cents", "pnl_cents",
+  const parsed = parseLeaderboard(rows[0].r);
+  const list = parsed.rows.map((row) => numFields(row, [
+    "place", "rank", "group_place", "balance_cents", "escrow_cents", "mark_cents",
+    "equity_cents", "pnl_cents", "realized_pnl_cents", "floating_pnl_cents",
     "profit_minted_cents", "loss_burned_cents", "open_positions", "trades",
   ]));
+  list.meta = parsed.meta;
+  return list;
 }
 
 async function getAccount(db, userId) {
@@ -161,6 +171,7 @@ module.exports = {
   supplyTotals,
   ensureUser,
   leaderboard,
+  parseLeaderboard,
   getAccount,
   listPositions,
   listLedger,
