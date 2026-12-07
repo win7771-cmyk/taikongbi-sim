@@ -101,6 +101,13 @@ export async function handlePlaceOrder(req, opts) {
     const status = err.status || 400;
     const bodyOut = { ok: false, error: err.message || "下单失败" };
     if (err.code === "NO_FRESH_QUOTE") bodyOut.code = "NO_FRESH_QUOTE";
+    const det = String((err.payload && err.payload.details) || "");
+    if (det.indexOf("RISK_LIMIT") === 0) {
+      bodyOut.code = "RISK_LIMIT";
+      bodyOut.limit = det.split(":")[1] || "";
+      bodyOut.room_cents = Number((err.payload && err.payload.hint) || 0);
+      return json(422, bodyOut);
+    }
     if (String(err.message || "").includes("价格已更新")) {
       bodyOut.code = "PRICE_CHANGED";
       return json(409, bodyOut);
