@@ -300,6 +300,36 @@ export async function handleRunBots(req, opts) {
 
   // ---- stage 2: with live quotes each bot makes its own final call ----
   const tPlace = Date.now();
+  // Platform risk limits (single order / per bot / per symbol). The database enforces them on every
+  // insert; checking here lets bots shrink or skip an order instead of failing it.
+  let risk = null;
+  if (!body.ignore_risk) {
+    try { risk = await callRpc("risk_snapshot", {}, options); } catch (err) { risk = null; }
+    if (risk && risk.enabled === false) risk = null;
+  }
+  let riskSkips = 0;
+  function riskFit(userId, order) {
+    if (!risk) return { ok: true, notional: order.notional_cents };
+    const minN = 10000;
+    const symOpen = Number((risk.symbols || {})[order.symbol] || 0);
+    const userOpen = Number((risk.users || {})[userId] || 0);
+    const room = Math.min(
+      Number(risk.single_order_cents || Infinity),
+      Number(risk.user_open_cents || Infinity) - userOpen,
+      Number(risk.symbol_open_cents || Infinity) - symOpen,
+    );
+    if (Number(risk.symbol_open_cents || Infinity) - symOpen < minN) return { ok: false, reason: "该股票平台总敞口已满，换下一只" };
+    if (Number(risk.user_open_cents || Infinity) - userOpen < minN) return { ok: false, reason: "自己的未到期名义本金已到上限" };
+    if (room < minN) return { ok: false, reason: "风控额度不足" };
+    return { ok: true, notional: Math.min(order.notional_cents, Math.floor(room / 100) * 100) };
+  }
+  function riskBook(userId, order) {
+    if (!risk) return;
+    risk.symbols = risk.symbols || {};
+    risk.users = risk.users || {};
+    risk.symbols[order.symbol] = Number(risk.symbols[order.symbol] || 0) + order.notional_cents;
+    risk.users[userId] = Number(risk.users[userId] || 0) + order.notional_cents;
+  }
   const jobs = [];
   let reserved = 0;
   for (const sh of shorts) {
@@ -337,6 +367,14 @@ export async function handleRunBots(req, opts) {
         skipped.push({ bot_id: bot.bot_id, symbol: order.symbol, reason: "余额缓冲不足" });
         continue;
       }
+      const fit = riskFit(bot.user_id, order);
+      if (!fit.ok) {
+        riskSkips += 1;
+        skipped.push({ bot_id: bot.bot_id, symbol: order.symbol, reason: fit.reason });
+        continue;
+      }
+      if (fit.notional < order.notional_cents) order.notional_cents = fit.notional;
+      riskBook(bot.user_id, order);
       const brief = { bot_id: bot.bot_id, symbol: order.symbol, market: order.market, side: order.side, tenor: order.tenor, notional_cents: order.notional_cents };
       plannedOut.push(brief);
       if (dryRun) {
@@ -395,6 +433,8 @@ export async function handleRunBots(req, opts) {
     closed: closes.filter((c) => c.ok).length,
     close_candidates: wantClose.length,
     skipped: skipped.length,
+    risk_skips: riskSkips,
+    risk: risk ? { buffer_usdt: risk.buffer_usdt, single_order_cents: risk.single_order_cents, user_open_cents: risk.user_open_cents, symbol_open_cents: risk.symbol_open_cents } : null,
     stopped_for_time: stoppedForTime,
     ms: Date.now() - started,
     timing_ms: { load: loadMs, quotes: quoteMs, close: closeMs, place: placeMs, total_setup: tClose - started },

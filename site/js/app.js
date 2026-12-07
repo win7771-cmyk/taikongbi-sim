@@ -286,7 +286,7 @@
   // ---------- TK market (币价) ----------
   function marketSnap() {
     if (tkMarket) return tkMarket;
-    return { reserve_micros: 0, outstanding_cents: 0, pressure_usdt: 0, as_of: new Date().toISOString(), history: [], change: 0 };
+    return { reserve_micros: 0, outstanding_cents: 0, pressure_usdt: 0, as_of: new Date().toISOString(), history: [], change: 0, issue_spread: EX.P.ISSUE_SPREAD };
   }
 
   function tkSpot() {
@@ -356,7 +356,8 @@
     var html = '<section class="panel tk-card">'
       + '<div class="tk-head"><div><div class="k">太空币币价（USDT / 枚）</div>'
       + '<div class="tk-price">' + fmtPx(sp.price) + " " + changeChip(m.change) + "</div>"
-      + '<div class="muted tk-sub">基础价 ' + fmtPx(sp.base) + " · 买卖溢价 " + (sp.premium >= 0 ? "+" : "") + (sp.premium * 100).toFixed(2) + "%</div></div></div>"
+      + '<div class="muted tk-sub">基础价 ' + fmtPx(sp.base) + " · 买卖溢价 " + (sp.premium >= 0 ? "+" : "") + (sp.premium * 100).toFixed(2) + "%"
+      + (sp.issue_spread > 0 ? " · 买入价 " + fmtPx(sp.buy_price) : "") + "</div></div></div>"
       + sparkline((m.history || []).length ? (m.history || []).concat([[Date.now(), sp.price, sp.base]]) : [], 320, 64);
     if (withStats) {
       var out = Number(m.outstanding_cents || 0);
@@ -367,8 +368,13 @@
         + stat("市场价", fmtPx(sp.price))
         + stat("系统库存", coins(m.treasury_cents || 0))
         + stat("24h 兑换", ((m.volume && m.volume.trades) || 0) + " 笔")
+        + (sp.issue_spread > 0 ? stat("发行价", fmtPx(sp.issue_price)) + stat("当前买入价", fmtPx(sp.buy_price)) : "")
+        + (m.risk && m.risk.enabled ? stat("赔付缓冲", fmtU(Math.round(Number(m.risk.buffer_usdt || 0) * 1e6)) + " U")
+          + stat("单只股票总敞口上限", coins(m.risk.symbol_open_cents)) : "")
         + "</div>"
         + '<p class="muted">基础价 = 储备 ÷ 在外流通（真人和机器人手里的太空币，含持仓托管；系统库存不算）。市场价 = 基础价 ×（1 + 溢价），溢价由最近的净买入决定，买多了涨、卖多了跌，最多 ±20%，2 小时减半回到 0。'
+        + (sp.issue_spread > 0 ? "买入时新币按发行价 = 基础价 ×（1 + " + (sp.issue_spread * 100).toFixed(sp.issue_spread * 100 % 1 ? 1 : 0) + "%），市场溢价为正时再乘上去，为负时不打折；差价和兑换费进储备，所以买得越多基础价越高。卖出按市场价减 0.2% 兑换费。" : "")
+        + (m.risk && m.risk.enabled ? "风控：单笔名义本金最多 " + coins(m.risk.single_order_cents) + "，每人未到期合计最多 " + coins(m.risk.user_open_cents) + "，每只股票全平台最多 " + coins(m.risk.symbol_open_cents) + "，随赔付缓冲自动放大。" : "")
         + (m.usdt_ok === false || m.supply_ok === false ? " ⚠️ 账本校验未通过。" : " 两条账本恒等式都成立。") + "</p>";
     }
     html += "</section>";
@@ -410,10 +416,18 @@
       html += '<div class="row"><span>预计拿回</span><b>' + fmtU(q.usdt_micros) + " USDT</b></div>";
       html += '<div class="row"><span>卖出</span><b>' + coins(q.tk_cents) + "</b></div>";
     }
+    if (q.side === "buy" && q.issue_spread > 0) {
+      html += '<div class="row"><span>发行价（基础价 +' + (q.issue_spread * 100).toFixed(q.issue_spread * 100 % 1 ? 1 : 0) + '%）</span><b>' + fmtPx(q.issue_price) + "</b></div>";
+    }
     html += '<div class="row"><span>成交均价</span><b>' + fmtPx(q.avg_price) + "</b></div>"
-      + '<div class="row"><span>滑点（比现在市场价）</span><b class="' + (Math.abs(q.slippage) > 0.01 ? "warn" : "") + '">' + (q.slippage >= 0 ? "+" : "") + (q.slippage * 100).toFixed(2) + "%</b></div>"
+      + (q.side === "buy" && q.spread_micros > 0 ? '<div class="row"><span>比基础价多付（进储备）</span><b>' + fmtU(q.spread_micros) + " USDT</b></div>" : "")
+      + '<div class="row"><span>' + (q.side === "buy" ? "滑点（比现在买入价）" : "滑点（比现在市场价）") + '</span><b class="' + (Math.abs(q.slippage) > 0.01 ? "warn" : "") + '">' + (q.slippage >= 0 ? "+" : "") + (q.slippage * 100).toFixed(2) + "%</b></div>"
       + '<div class="row"><span>兑换费 0.2%</span><b>' + fmtU(q.fee_micros) + " USDT</b></div>"
       + '<div class="row"><span>成交后市场价</span><b>' + fmtPx(q.spot_after) + "</b></div>";
+    if (q.side === "buy" && q.issue_spread > 0) {
+      html += '<p class="muted ex-note">新币发行价比基础价高 ' + (q.issue_spread * 100).toFixed(q.issue_spread * 100 % 1 ? 1 : 0) + "%，差价进储备推高币价。"
+        + (q.floored ? "现在市场价低于基础价，但新币不打折，最低按发行价；市场折价只影响卖出。" : "") + "</p>";
+    }
     if (pv.error) html += '<p class="err">' + esc(pv.error) + "</p>";
     else if (Math.abs(q.slippage) > 0.03) html += '<p class="warn">这一笔比较大，滑点超过 3%，可以分几次换。</p>';
     return html;
@@ -1278,6 +1292,30 @@
     return html;
   }
 
+  // Risk limits known on the client (from tk_market.risk). The server re-checks every order,
+  // including the per-symbol platform total, which only it can see.
+  var orderRiskErr = null;
+  function localRiskCheck(p) {
+    var r = tkMarket && tkMarket.risk;
+    if (!r || !r.enabled || !p || !p.underlying) return null;
+    var n = Number(p.notionalCents || 0);
+    if (r.single_order_cents > 0 && n > r.single_order_cents) {
+      return "单笔名义本金最多 " + formatCoins(r.single_order_cents) + " 枚，请调小金额";
+    }
+    if (r.user_open_cents > 0) {
+      var open = (state.positions || []).filter(function (x) { return x.status === "open"; })
+        .reduce(function (a, x) { return a + Number(x.notional_cents || 0); }, 0);
+      if (open + n > r.user_open_cents) {
+        var room = Math.max(r.user_open_cents - open, 0);
+        return room < 10000
+          ? "你的未到期名义本金合计已到上限 " + formatCoins(r.user_open_cents) + " 枚，等已有持仓到期或平仓后再开"
+          : "你的未到期名义本金合计最多 " + formatCoins(r.user_open_cents) + " 枚，现在最多还能开 " + formatCoins(room) + " 枚";
+      }
+    }
+    if (orderRiskErr && orderRiskErr.key === p.underlying.symbol + ":" + n) return orderRiskErr.msg;
+    return null;
+  }
+
   function fillBill() {
     var bill = document.getElementById("bill");
     var button = document.getElementById("submit-order");
@@ -1290,6 +1328,10 @@
       button.textContent = sessionPending ? "正在登录…" : "支付";
       note.innerHTML = "";
       return;
+    }
+    if (!p.error) {
+      var rk = localRiskCheck(p);
+      if (rk) p.error = rk;
     }
     var q = p.quote;
     var u = p.underlying;
@@ -1347,9 +1389,15 @@
       return;
     }
     if (res.status !== 200 || !res.json.ok) {
-      toast((res.json && res.json.error) || "下单失败");
+      var msg = (res.json && res.json.error) || "下单失败";
+      if (res.json && res.json.code === "RISK_LIMIT") {
+        orderRiskErr = { key: p.underlying.symbol + ":" + p.notionalCents, msg: msg };
+        loadTkMarket();
+      }
+      toast(msg);
       return;
     }
+    orderRiskErr = null;
     await refreshLive();
     await loadBoard();
     adminData = null;
@@ -1384,6 +1432,7 @@
         }
       }
       var p = orderPreview();
+      if (p.quote && !p.error) p.error = localRiskCheck(p);
       if (!p.quote || p.error) {
         toast(p.error || "现在不能下单");
         return;
@@ -1436,6 +1485,9 @@
       + "<p>在外流通 = 真人和机器人手里的太空币（含持仓托管的权利金），系统库存里没卖出去的不算。上线时储备按 0.01 USDT/枚 给已有的太空币足额准备，所以基础价从正好 0.01 开始。按基础价买卖本身不改变基础价：买的时候 USDT 进储备、太空币从库存出来，分子分母同比例变；库存卖完后按成交价增发，同样不稀释。客户期权赚了增发 → 基础价跌；亏了和手续费销毁 → 基础价涨。</p>"
       + "<p class=\"formula\">市场价 = 基础价 ×（1 + 溢价），溢价 = 20% × tanh(最近净买入 USDT ÷ 100,000)</p>"
       + "<p>最近净买入 = 买入 USDT − 卖出 USDT，每 2 小时减半，所以没人交易时溢价慢慢回到 0。溢价最多 ±20%。一笔单按它自己把溢价推上去（或压下去）的平均值成交，单子越大滑点越大：没人交易时一次买 1 万 USDT，均价大约比基础价贵 1%（另收 0.2% 兑换费）。溢价部分和 0.2% 兑换费都留在储备里，会抬高基础价，相当于分给所有持币人。机器人也会按各自性格偶尔小额兑换（每笔不超过 300 USDT，每 5 分钟合计不超过 4,000 USDT）。</p>"
+      + "<h3>发行价</h3><p class=\"formula\">买入价 = 基础价 ×（1 + 1% 发行溢价）×（1 + 市场溢价，负的按 0）</p>"
+      + "<p>新币（以及从系统库存卖出的币）按发行价卖：比基础价高 1%（后台可调）。先加发行溢价，再乘市场溢价和滑点；市场热的时候买得更贵，市场冷的时候新币也不打折，最低就是发行价。多付的差价和 0.2% 兑换费都进储备，买得越多基础价越高。卖出不收发行溢价：按市场价（可能低于基础价）减 0.2% 兑换费。</p>"
+      + "<h3>风控额度</h3><p>平台按赔付缓冲（起步 40,000 USDT，加上平台累计期权盈亏）设上限：单笔名义本金最多缓冲的 2%，每人未到期名义本金合计最多 5%，每只股票全平台（真人加机器人）未到期名义本金合计最多 15%。缓冲变大，额度按比例自动变大；额度按当前基础价折成太空币。超过时下单会提示原因，例如「该股票平台总敞口已满，请换一只或稍后再试」。</p>"
       + "<h3>发行、库存和手续费</h3><p>太空币初始发行 10 亿枚，存在系统库存里，兑换时从库存卖出、卖回时收回库存。客户赚了，系统增发赔付；亏了，销毁亏损的权利金。期权手续费下单时立即销毁，不退。</p>"
       + "<h3>太空币计价</h3><p>股价 1:1 记为太空币，不换汇：茅台 1000 元 = 1000 太空币，腾讯 700 港元 = 700 太空币，英伟达 500 美元 = 500 太空币。</p>"
       + "<h3>交易时间（北京时间）</h3><p>A股 9:30–11:30、13:00–15:00；港股 9:30–12:00、13:00–16:00；美股 21:30–次日04:00（夏令时）/ 22:30–次日05:00（冬令时）。周末休市。已按上交所、港交所、纽交所公布的 2026–2027 年休市和半日市安排显示（A股 2027 年官方日历尚未发布）。</p>"
