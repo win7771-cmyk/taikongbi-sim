@@ -1,6 +1,7 @@
 import { CORS, json } from "../_shared/cors.js";
 import { env, rpc, userFromJwt, isServiceRole, serviceConfig } from "../_shared/supabase.js";
 import { tencentCode, parseTencentPayload } from "../_shared/formula.js";
+import { fetchUsExtended, newerTick } from "../_shared/overnight.js";
 
 /**
  * POST (service role): fetch Tencent quotes for every symbol with an open position
@@ -29,6 +30,18 @@ async function fetchTicks(list, fetchImpl) {
     let text;
     try { text = new TextDecoder("gbk").decode(buf); } catch { text = new TextDecoder("latin1").decode(buf); }
     Object.assign(ticks, parseTencentPayload(text));
+  }
+  // US overnight / pre / post-market trades are not in Tencent's feed: use the newer extended tick.
+  const us = list.filter((s) => s.market === "US").map((s) => s.symbol);
+  if (us.length) {
+    try {
+      const ext = await fetchUsExtended(us, { fetchImpl: fetchFn, nasdaqMax: 6 });
+      us.forEach((sym) => {
+        const code = tencentCode(sym, "US");
+        const pick = newerTick(ticks[code], ext[String(sym).toUpperCase()]);
+        if (pick) ticks[code] = pick;
+      });
+    } catch { /* keep Tencent */ }
   }
   return ticks;
 }
