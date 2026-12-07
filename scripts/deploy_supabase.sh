@@ -56,6 +56,7 @@ npx --yes supabase functions deploy keep_alive --project-ref "$PROJECT_REF" --wo
 npx --yes supabase functions deploy run_bots --project-ref "$PROJECT_REF" --workdir "$ROOT" --use-api
 npx --yes supabase functions deploy close_position --project-ref "$PROJECT_REF" --workdir "$ROOT" --use-api
 npx --yes supabase functions deploy refresh_board --project-ref "$PROJECT_REF" --workdir "$ROOT" --use-api
+npx --yes supabase functions deploy exchange --project-ref "$PROJECT_REF" --workdir "$ROOT" --use-api
 npx --yes supabase functions deploy us_quotes --project-ref "$PROJECT_REF" --workdir "$ROOT" --use-api
 
 echo "Setting function secrets (values are not echoed)..."

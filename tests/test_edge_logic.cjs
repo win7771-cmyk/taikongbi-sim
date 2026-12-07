@@ -352,3 +352,34 @@ test("refresh_board stores the overnight price for US symbols", async () => {
   assert.match(quotes[0].source, /overnight/);
   assert.equal(quotes[0].tick_time, "2026-12-07T07:07:00.000Z");
 });
+
+test("exchange Edge handler: auth, preview, request id, forwards to tk_exchange, 409 on price change", async () => {
+  const { handleExchange } = await import(pathToFileURL(path.join(__dirname, "..", "supabase", "functions", "exchange", "index.js")).href);
+  process.env.SUPABASE_URL = "https://example.supabase.co";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "service-test";
+  const uid = "00000000-0000-4000-8000-0000000000aa";
+  const auth = { Authorization: "Bearer " + tokenFor({ sub: uid, email: "u@example.com", role: "authenticated" }) };
+  const calls = [];
+  let reply = { ok: true, exchange: { tk_cents: 100 } };
+  const fetchImpl = async (url, init) => {
+    calls.push({ url: String(url), body: JSON.parse(init.body) });
+    return new Response(JSON.stringify(reply), { status: 200 });
+  };
+  const mk = (body, headers) => new Request("https://example.com/exchange", { method: "POST", headers: headers || auth, body: JSON.stringify(body) });
+  assert.equal((await handleExchange(mk({ side: "buy", usdt_micros: 1e6 }, {}), { fetchImpl })).status, 401);
+  assert.equal((await handleExchange(mk({ side: "x", usdt_micros: 1e6 }), { fetchImpl })).status, 400);
+  assert.equal((await handleExchange(mk({ side: "buy", usdt_micros: 1e6 }), { fetchImpl })).status, 400, "needs request_id");
+  const pv = await handleExchange(mk({ side: "sell", tk_cents: 12345, preview: true }), { fetchImpl });
+  assert.equal(pv.status, 200);
+  assert.ok(calls[0].url.endsWith("/rest/v1/rpc/tk_quote"));
+  assert.deepEqual(calls[0].body, { p_side: "sell", p_amount: 12345 });
+  const ok = await handleExchange(mk({ side: "buy", usdt_micros: 2.5e6, expected_price: 0.0101, request_id: "r-1", user_id: "someone-else" }), { fetchImpl });
+  assert.equal(ok.status, 200);
+  assert.ok(calls[1].url.endsWith("/rest/v1/rpc/tk_exchange"));
+  assert.equal(calls[1].body.p_user_id, uid, "a normal user cannot act for someone else");
+  assert.deepEqual(calls[1].body.p_req, { side: "buy", request_id: "r-1", usdt_micros: 2500000, expected_price: 0.0101 });
+  reply = { ok: false, code: "PRICE_CHANGED", quote: { avg_price: 0.0102 } };
+  const changed = await handleExchange(mk({ side: "buy", usdt_micros: 2.5e6, expected_price: 0.0101, request_id: "r-2" }), { fetchImpl });
+  assert.equal(changed.status, 409);
+  assert.equal((await changed.json()).code, "PRICE_CHANGED");
+});

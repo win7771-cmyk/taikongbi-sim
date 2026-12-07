@@ -9,6 +9,15 @@ const T = require("../site/js/pricing.js");
 
 const MIGRATIONS_DIR = path.join(__dirname, "..", "supabase", "migrations");
 
+/** New account (10,000 USDT) that swaps the whole grant into TK. */
+async function funded(db, opts) {
+  const a = await ledger.ensureUser(db, opts);
+  const ex = await ledger.buyTk(db, a.profile.id, 10000);
+  assert.equal(ex.ok, true);
+  a.start = Number(ex.account.balance_cents);
+  return a;
+}
+
 async function freshDb() {
   const db = await fromPglite();
   await applyMigrations(db, MIGRATIONS_DIR);
@@ -39,7 +48,7 @@ test("SQL quote_cents and payoff_cents match the JavaScript formula", async () =
 
 test("SQL ensure/place/settle keep the supply identity", async () => {
   const db = await freshDb();
-  const a = await ledger.ensureUser(db, { email: "sql@example.com" });
+  const a = await funded(db, { email: "sql@example.com" });
   const notional = 10000 * 100;
   const strike = 100;
   const sigma = 0.24;
@@ -160,7 +169,10 @@ test("SQL ensure_bots creates 300 marked bot accounts without minting twice", as
   const totals = await ledger.supplyTotals(db);
   assert.equal(totals.ok, true);
   assert.equal(Number(totals.issued_cents), 100000000000);
-  assert.equal(Number(totals.treasury_cents), 100000000000 - 300 * 100000000);
+  assert.equal(Number(totals.treasury_cents), 100000000000);
+  const usdt = (await db.query("SELECT count(*)::int AS n FROM app.accounts a JOIN app.profiles p ON p.id = a.user_id WHERE p.is_bot AND a.usdt_micros = 10000000000 AND a.balance_cents = 0")).rows[0].n;
+  assert.equal(usdt, 300);
+  assert.equal(!!(await db.query("SELECT app.usdt_identity_ok() AS ok")).rows[0].ok, true);
   assert.equal(!!totals.ok, true);
 });
 
@@ -244,8 +256,8 @@ test("SQL mark_cents matches pricing.js markCents", async () => {
 
 test("SQL close_position: owner-only, open market, fresh tick, idempotent, identity holds", async () => {
   const db = await freshDb();
-  const a = await ledger.ensureUser(db, { email: "close@example.com" });
-  const b = await ledger.ensureUser(db, { email: "other@example.com" });
+  const a = await funded(db, { email: "close@example.com" });
+  const b = await funded(db, { email: "other@example.com" });
   const pos = await placeTestOrder(db, a.profile.id);
   const openAt = "2026-12-08T02:00:00Z"; // Tuesday 10:00 Beijing, CN open
   const close = { price: 104, sigma: 0.3, tick_time: openAt, as_of: openAt, source: "test" };
@@ -284,7 +296,7 @@ test("SQL close_position: owner-only, open market, fresh tick, idempotent, ident
 
 test("SQL close_position below premium burns the shortfall; expiry settle tags close_type", async () => {
   const db = await freshDb();
-  const a = await ledger.ensureUser(db, { email: "loss@example.com" });
+  const a = await funded(db, { email: "loss@example.com" });
   const pos = await placeTestOrder(db, a.profile.id, { side: "put" });
   const at = "2026-12-08T02:00:00Z";
   const r = ledger.asObj((await db.query("SELECT app.close_position($1, $2, $3::jsonb) AS r", [
@@ -318,27 +330,35 @@ test("http_post_service and cron wrappers do not raise when pg_net is missing", 
   assert.ok(ids.every((v) => v == null), "expected NULL without pg_net, got " + JSON.stringify(ids));
 });
 
-test("leaderboard ranks by mark-to-market equity, not escrowed premium", async () => {
+test("leaderboard ranks by mark-to-market equity valued in USDT", async () => {
   const db = await freshDb();
-  const idle = await ledger.ensureUser(db, { email: "idle@example.com", displayName: "未下单" });
-  const trader = await ledger.ensureUser(db, { email: "trader@example.com", displayName: "有持仓" });
+  const trader = await funded(db, { email: "trader@example.com", displayName: "有持仓" });
+  const idle = await funded(db, { email: "idle@example.com", displayName: "未下单" });
+  const cash = await ledger.ensureUser(db, { email: "cash@example.com", displayName: "只拿 USDT" });
   const pos = await placeTestOrder(db, trader.profile.id, {
-    tenor: 30, expiry_date: "2027-01-06", strike: 100, sigma: 0.3, notional_cents: 10000 * 100,
+    tenor: 30, expiry_date: "2027-01-06", strike: 100, sigma: 0.3, notional_cents: 100000 * 100,
   });
-  // Without a quote, mark falls back to the escrowed premium: equity = signup - fee, PnL = -fee.
+  const base = async () => Number(ledger.asObj((await db.query("SELECT app.tk_state() AS r")).rows[0].r).base_price);
+  const usdtOf = (tkCents, b, usdt) => Math.round(tkCents * b * 10000) + (usdt || 0);
+  // Without a quote, mark falls back to the escrowed premium.
   let payload = ledger.parseLeaderboard((await db.query("SELECT app.leaderboard() AS r")).rows[0].r);
+  assert.equal(payload.meta.unit, "usdt");
+  let b0 = await base();
   let rows = payload.rows;
   const idleRow = rows.find((r) => r.id === idle.profile.id);
   const tradeRow = rows.find((r) => r.id === trader.profile.id);
-  assert.equal(Number(idleRow.equity_cents), 100000000);
-  assert.equal(Number(idleRow.pnl_cents), 0);
-  assert.equal(Number(idleRow.open_positions), 0);
+  const cashRow = rows.find((r) => r.id === cash.profile.id);
+  assert.equal(Number(cashRow.equity_usdt_micros), 10000 * 1e6);
+  assert.equal(Number(cashRow.pnl_usdt_micros), 0);
+  assert.equal(Number(idleRow.equity_cents), idle.start);
+  assert.ok(Math.abs(Number(idleRow.equity_usdt_micros) - usdtOf(idle.start, b0)) <= 1);
+  assert.equal(Number(idleRow.pnl_usdt_micros), Number(idleRow.equity_usdt_micros) - 10000 * 1e6);
   assert.equal(Number(tradeRow.open_positions), 1);
-  assert.equal(Number(tradeRow.pnl_cents), -Number(pos.fee_cents));
-  assert.equal(Number(tradeRow.equity_cents), 100000000 - Number(pos.fee_cents));
-  assert.ok(Number(idleRow.place) < Number(tradeRow.place), "idle should still rank first at cost");
+  assert.equal(Number(tradeRow.equity_cents), trader.start - Number(pos.fee_cents));
+  assert.ok(Math.abs(Number(tradeRow.equity_usdt_micros) - usdtOf(trader.start - Number(pos.fee_cents), b0)) <= 1);
+  assert.ok(Number(tradeRow.equity_cents) < trader.start, "paid a fee");
 
-  // A high spot makes the call valuable; trader should outrank the idle account.
+  // A high spot makes the call valuable; trader should outrank everyone.
   const up = await db.query("SELECT app.upsert_mark_quotes($1::jsonb) AS r", [JSON.stringify([
     { symbol: "600519.SS", market: "CN", price: 130, source: "test" },
   ])]);
@@ -354,16 +374,16 @@ test("leaderboard ranks by mark-to-market equity, not escrowed premium", async (
   rows = payload.rows;
   const t2 = rows.find((r) => r.id === trader.profile.id);
   const i2 = rows.find((r) => r.id === idle.profile.id);
+  const tkEq = trader.start - Number(pos.fee_cents) - Number(pos.premium_cents) + quote.value_cents;
   assert.equal(Number(t2.mark_cents), quote.value_cents);
-  assert.equal(Number(t2.equity_cents), 100000000 - Number(pos.fee_cents) - Number(pos.premium_cents) + quote.value_cents);
-  assert.equal(Number(t2.pnl_cents), Number(t2.equity_cents) - 100000000);
-  assert.equal(Number(t2.realized_pnl_cents), -Number(pos.fee_cents));
+  assert.equal(Number(t2.equity_cents), tkEq);
+  assert.ok(Math.abs(Number(t2.equity_usdt_micros) - usdtOf(tkEq, b0)) <= 1);
   assert.equal(Number(t2.floating_pnl_cents), quote.value_cents - Number(pos.premium_cents));
-  assert.equal(Number(i2.pnl_cents), 0);
-  assert.ok(Number(t2.place) < Number(i2.place), "in-the-money trader should rank first");
+  assert.equal(Number(t2.place), 1, "in-the-money trader should rank first");
+  assert.ok(Number(t2.place) < Number(i2.place));
   assert.equal((await ledger.supplyTotals(db)).ok, true);
   const acct = (await db.query("SELECT balance_cents, escrow_cents FROM app.accounts WHERE user_id = $1", [trader.profile.id])).rows[0];
-  assert.equal(Number(acct.balance_cents) + Number(acct.escrow_cents) + Number(pos.fee_cents), 100000000);
+  assert.equal(Number(acct.balance_cents) + Number(acct.escrow_cents) + Number(pos.fee_cents), trader.start);
 });
 
 test("SQL bot_universe gives history returns and bot_open_positions lists only bot positions", async () => {
@@ -387,7 +407,8 @@ test("SQL bot_universe gives history returns and bot_open_positions lists only b
   assert.ok(Math.abs(Number(t.r20) - (121 / 101 - 1)) < 1e-4);
 
   const botUser = (await db.query("SELECT app.bot_user_id('bot01') AS u")).rows[0].u;
-  const human = await ledger.ensureUser(db, { email: "human-pos@example.com" });
+  assert.equal((await ledger.buyTk(db, botUser, 10000)).ok, true);
+  const human = await funded(db, { email: "human-pos@example.com" });
   const ex = { symbol: "TST1", name: "测试一", market: "US", sigma: 0.4, price: 121, strike: 121 };
   await placeTestOrder(db, botUser, ex);
   await placeTestOrder(db, human.profile.id, ex);
@@ -396,4 +417,217 @@ test("SQL bot_universe gives history returns and bot_open_positions lists only b
   assert.equal(open[0].bot_id, "bot01");
   assert.ok(open[0].style && open[0].premium_cents > 0 && open[0].user_id === botUser);
   assert.equal(!!(await db.query("SELECT app.supply_identity_ok() AS ok")).rows[0].ok, true);
+});
+
+// ---------------- USDT <-> TK exchange ----------------
+const fs = require("fs");
+const os = require("os");
+const EX = require("../site/js/exchange.js");
+const EXCHANGE_MIGRATION = "20261207160000_usdt_exchange.sql";
+
+async function q1(db, sql, params) {
+  const { rows } = await db.query(sql, params || []);
+  return rows[0];
+}
+async function state(db) {
+  return ledger.asObj((await q1(db, "SELECT app.tk_state() AS r")).r);
+}
+async function identities(db) {
+  const r = await q1(db, "SELECT app.supply_identity_ok() AS s, app.usdt_identity_ok() AS u");
+  return { supply: !!r.s, usdt: !!r.u };
+}
+
+test("exchange migration on a live-like book: legacy TK kept, base price starts at exactly 0.01", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tkb-mig-"));
+  fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql") && f < EXCHANGE_MIGRATION)
+    .forEach((f) => fs.copyFileSync(path.join(MIGRATIONS_DIR, f), path.join(dir, f)));
+  const db = await fromPglite();
+  await applyMigrations(db, dir);
+  await db.query("SELECT app.ensure_bots()");
+  const legacy = await ledger.ensureUser(db, { email: "legacy@example.com" });
+  await placeTestOrder(db, legacy.profile.id);
+  const before = (await q1(db, "SELECT balance_cents, escrow_cents FROM app.accounts WHERE user_id = $1", [legacy.profile.id]));
+  const out = Number((await q1(db, "SELECT SUM(balance_cents + escrow_cents) AS n FROM app.accounts WHERE user_id <> app.treasury_user_id()")).n);
+  assert.ok(out > 300 * 100000000 - 100000000, "301 legacy accounts hold ~301M TK");
+  await db.raw.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, EXCHANGE_MIGRATION), "utf8"));
+  const st = await state(db);
+  assert.equal(Number(st.outstanding_cents), out);
+  assert.equal(Number(st.reserve_micros), out * 100);
+  assert.equal(Number(st.base_price), 0.01);
+  assert.equal(Number(st.market_price), 0.01);
+  const after = await q1(db, "SELECT balance_cents, escrow_cents, usdt_micros FROM app.accounts WHERE user_id = $1", [legacy.profile.id]);
+  assert.equal(Number(after.balance_cents), Number(before.balance_cents));
+  assert.equal(Number(after.escrow_cents), Number(before.escrow_cents));
+  assert.equal(Number(after.usdt_micros), 0, "existing accounts get no USDT top-up");
+  assert.deepEqual(await identities(db), { supply: true, usdt: true });
+  // A new signup after the migration gets USDT and leaves the base price alone.
+  const fresh = await ledger.ensureUser(db, { email: "after@example.com" });
+  assert.equal(Number(fresh.account.balance_cents), 0);
+  assert.equal(Number((await state(db)).base_price), 0.01);
+  // The legacy account sells 1,000 TK at the market price; base rises by the fee it leaves behind.
+  const sell = ledger.asObj((await q1(db, "SELECT app.tk_exchange($1, $2::jsonb) AS r", [legacy.profile.id, JSON.stringify({ side: "sell", tk_cents: 100000, request_id: "s1" })])).r);
+  assert.equal(sell.ok, true);
+  assert.ok(Number(sell.exchange.usdt_micros) > 9.7 * 1e6 && Number(sell.exchange.usdt_micros) < 10 * 1e6);
+  assert.ok(Number((await state(db)).base_price) > 0.01);
+  assert.deepEqual(await identities(db), { supply: true, usdt: true });
+});
+
+test("SQL tk_quote_calc matches site/js/exchange.js", async () => {
+  const db = await freshDb();
+  const cases = [];
+  for (const side of ["buy", "sell"]) {
+    for (const amount of side === "buy" ? [1e6, 123456789, 1e10, 5e10] : [10000, 99999999, 1e8, 5e9]) {
+      for (const x of [-150000, -20000, 0, 3333.3, 80000]) {
+        for (const [r, c] of [[3e13, 3e11], [3.1e13, 2.9e11], [1e9, 1e7]]) cases.push([side, amount, r, c, x]);
+      }
+    }
+  }
+  for (const [side, amount, r, c, x] of cases) {
+    const sql = ledger.asObj((await q1(db, "SELECT app.tk_quote_calc($1, $2, $3, $4, $5) AS r", [side, amount, r, c, x])).r);
+    const js = EX.quote(side, amount, r, c, x);
+    const tag = [side, amount, r, c, x].join(" ");
+    assert.ok(Math.abs(Number(sql.tk_cents) - js.tk_cents) <= 1, "tk " + tag);
+    assert.ok(Math.abs(Number(sql.usdt_micros) - js.usdt_micros) <= 1, "usdt " + tag);
+    assert.equal(Number(sql.fee_micros), js.fee_micros, "fee " + tag);
+    assert.ok(Math.abs(Number(sql.avg_price) / js.avg_price - 1) < 1e-12, "price " + tag);
+    assert.ok(Math.abs(Number(sql.spot_after) / js.spot_after - 1) < 1e-12, "spot " + tag);
+  }
+  // Premium is capped at ±20 %, larger orders slip more, zero pressure means no premium.
+  assert.ok(Math.abs(EX.premium(1e9)) <= 0.2 && Math.abs(EX.premium(-1e9)) <= 0.2);
+  assert.equal(EX.premium(0), 0);
+  const small = EX.quote("buy", 100e6, 3e13, 3e11, 0);
+  const big = EX.quote("buy", 50000e6, 3e13, 3e11, 0);
+  assert.ok(big.avg_premium > small.avg_premium && big.slippage > small.slippage);
+  // Without fee and premium the base price would not move: R and C change in proportion.
+  const r = 3e13, c = 3e11, u = 1000e6;
+  const tk = u / (EX.basePrice(r, c) * 10000);
+  assert.ok(Math.abs(EX.basePrice(r + u, c + tk) - EX.basePrice(r, c)) < 1e-15);
+  // Pressure halves every two hours.
+  assert.ok(Math.abs(EX.decay(1000, 0, 7200 * 1000) - 500) < 1e-9);
+});
+
+test("SQL tk_exchange: atomic buy/sell, idempotent, price protection, both identities, price history", async () => {
+  const db = await freshDb();
+  const a = await ledger.ensureUser(db, { email: "ex-a@example.com" });
+  const b = await ledger.ensureUser(db, { email: "ex-b@example.com" });
+  const call = async (uid, req) => ledger.asObj((await q1(db, "SELECT app.tk_exchange($1, $2::jsonb) AS r", [uid, JSON.stringify(req)])).r);
+  const st0 = await state(db);
+  assert.equal(Number(st0.base_price), 0.01);
+  const pv = ledger.asObj((await q1(db, "SELECT app.tk_quote('buy', 10000000000) AS r")).r);
+  const jsPv = EX.quoteFromMarket(pv.market, "buy", 10000e6, Date.parse(pv.market.as_of));
+  assert.ok(Math.abs(jsPv.tk_cents - Number(pv.tk_cents)) <= 1);
+
+  const stale = await call(a.profile.id, { side: "buy", usdt_micros: 10000e6, expected_price: Number(pv.avg_price) * 1.02, request_id: "a1" });
+  assert.equal(stale.ok, false);
+  assert.equal(stale.code, "PRICE_CHANGED");
+  assert.equal(Number((await q1(db, "SELECT count(*) AS n FROM app.tk_exchanges")).n), 0);
+
+  const buy = await call(a.profile.id, { side: "buy", usdt_micros: 10000e6, expected_price: Number(pv.avg_price), request_id: "a1" });
+  assert.equal(buy.ok, true);
+  assert.equal(Number(buy.exchange.tk_cents), Number(pv.tk_cents));
+  assert.equal(Number(buy.account.usdt_micros), 0);
+  assert.equal(Number(buy.account.balance_cents), Number(pv.tk_cents));
+  // fee 0.2 % + average premium ≈ 0.2 x tanh path → slightly under 1,000,000 TK
+  assert.ok(Number(buy.exchange.tk_cents) < 1000000 * 100 && Number(buy.exchange.tk_cents) > 980000 * 100);
+  const dup = await call(a.profile.id, { side: "buy", usdt_micros: 10000e6, request_id: "a1" });
+  assert.equal(dup.duplicate, true);
+  assert.equal(Number((await q1(db, "SELECT count(*) AS n FROM app.tk_exchanges")).n), 1);
+
+  const st1 = await state(db);
+  // Sole holder: all reserve backs a's TK, so base = 10,000 / TK held > 0.01 (fee + premium stayed in reserve).
+  assert.ok(Number(st1.base_price) > 0.01);
+  assert.ok(Number(st1.premium) > 0, "buying pushes the premium up");
+  assert.ok(Number(st1.market_price) > Number(st1.base_price));
+
+  await assert.rejects(() => call(b.profile.id, { side: "sell", tk_cents: 10000, request_id: "b0" }), /可用太空币不足/);
+  await assert.rejects(() => call(b.profile.id, { side: "buy", usdt_micros: 20000e6, request_id: "b1" }), /USDT 余额不足/);
+  await assert.rejects(() => call(b.profile.id, { side: "buy", usdt_micros: 1000, request_id: "b2" }), /至少兑换 1 USDT/);
+  const bBuy = await call(b.profile.id, { side: "buy", usdt_micros: 5000e6, request_id: "b3" });
+  assert.equal(bBuy.ok, true);
+  assert.ok(Number(bBuy.exchange.avg_price) > Number(buy.exchange.avg_price), "second buyer pays more");
+
+  const sell = await call(a.profile.id, { side: "sell", tk_cents: 500000 * 100, request_id: "a2" });
+  assert.equal(sell.ok, true);
+  const st2 = await state(db);
+  assert.ok(Number(st2.pressure_usdt) < Number(st1.pressure_usdt) + 5000, "selling pulls the pressure down");
+  assert.ok(Number(sell.exchange.fee_micros) > 0);
+  assert.deepEqual(await identities(db), { supply: true, usdt: true });
+  const u = await q1(db, "SELECT * FROM app.usdt_totals");
+  assert.equal(Number(u.granted_micros), 20000e6);
+  assert.equal(Number(u.granted_micros), Number(u.balances_micros) + Number(u.into_reserve_micros) - Number(u.out_of_reserve_micros));
+  assert.equal(Number(u.reserve_micros), Number(u.into_reserve_micros) - Number(u.out_of_reserve_micros));
+  const hist = Number((await q1(db, "SELECT count(*) AS n FROM app.tk_price_history WHERE source = 'exchange'")).n);
+  assert.equal(hist, 3);
+  const m = ledger.asObj((await q1(db, "SELECT app.tk_market(24) AS r")).r);
+  assert.equal(m.ok, true);
+  assert.ok(Array.isArray(m.history) && m.history.length >= 1);
+  assert.equal(Number(m.volume.trades), 3);
+  assert.equal(m.usdt_ok, true);
+  assert.equal(m.supply_ok, true);
+  // ledger rows are append-only for USDT too
+  await assert.rejects(() => db.query("UPDATE app.usdt_ledger SET amount_micros = 0"), /append-only/);
+});
+
+test("exchange mints at the trade price only when treasury stock runs out; option P&L moves the base price", async () => {
+  const db = await freshDb();
+  const whale = await ledger.ensureUser(db, { email: "whale@example.com" });
+  const buyer = await ledger.ensureUser(db, { email: "buyer@example.com" });
+  const call = async (uid, req) => ledger.asObj((await q1(db, "SELECT app.tk_exchange($1, $2::jsonb) AS r", [uid, JSON.stringify(req)])).r);
+  assert.equal((await call(whale.profile.id, { side: "buy", usdt_micros: 10000e6, request_id: "w" })).ok, true);
+  // Pretend the treasury was sold out: move all but 100 TK of stock to the whale as a plain transfer (identity holds).
+  const t = Number((await q1(db, "SELECT balance_cents FROM app.accounts WHERE user_id = app.treasury_user_id()")).balance_cents);
+  await db.query("UPDATE app.accounts SET balance_cents = 10000 WHERE user_id = app.treasury_user_id()");
+  await db.query("UPDATE app.accounts SET balance_cents = balance_cents + $1 WHERE user_id = $2", [t - 10000, whale.profile.id]);
+  // ...and give the whale's extra TK reserve backing so the base price is unchanged by the test setup.
+  await db.query("UPDATE app.tk_market_state SET reserve_micros = reserve_micros + $1, genesis_micros = genesis_micros + $1", [(t - 10000) * 100]);
+  await db.query("INSERT INTO app.usdt_ledger (kind, amount_micros, note) VALUES ('reserve_genesis', $1, 'test backing')", [(t - 10000) * 100]);
+  assert.deepEqual(await identities(db), { supply: true, usdt: true });
+  const before = await state(db);
+  const buy = await call(buyer.profile.id, { side: "buy", usdt_micros: 10000e6, request_id: "m" });
+  assert.equal(buy.ok, true);
+  assert.equal(Number(buy.exchange.minted_cents), Number(buy.exchange.tk_cents) - 10000);
+  const mintRow = await q1(db, "SELECT sum(amount_cents) AS n FROM app.ledger_entries WHERE reason = 'exchange_mint'");
+  assert.equal(Number(mintRow.n), Number(buy.exchange.minted_cents));
+  const after = await state(db);
+  assert.ok(Number(after.base_price) >= Number(before.base_price), "minting at the trade price never dilutes the base");
+  assert.equal(Number(after.treasury_cents), 0);
+  assert.deepEqual(await identities(db), { supply: true, usdt: true });
+
+  // Option P&L: fee burn raises the base price, a profitable settlement (mint) lowers it.
+  const b0 = Number((await state(db)).base_price);
+  const pos = await placeTestOrder(db, buyer.profile.id, { notional_cents: 100000 * 100 });
+  const b1 = Number((await state(db)).base_price);
+  assert.ok(b1 > b0, "fee burned → base up");
+  await db.query("SELECT app.settle_position($1, $2::jsonb)", [pos.id, JSON.stringify({ price: 150, settle_date: "2027-01-06" })]);
+  const b2 = Number((await state(db)).base_price);
+  assert.ok(b2 < b1, "client profit minted → base down");
+  assert.deepEqual(await identities(db), { supply: true, usdt: true });
+});
+
+test("SQL bot_exchange_tick trades a little, within caps, and records price history", async () => {
+  const db = await freshDb();
+  await db.query("SELECT app.ensure_bots()");
+  await db.query("SELECT setseed(0.42)");
+  const dry = ledger.asObj((await q1(db, "SELECT app.bot_exchange_tick(60, true) AS r")).r);
+  assert.equal(dry.ok, true);
+  assert.equal(Number((await q1(db, "SELECT count(*) AS n FROM app.tk_exchanges")).n), 0);
+  let total = 0;
+  for (let i = 0; i < 4; i++) {
+    const r = ledger.asObj((await q1(db, "SELECT app.bot_exchange_tick(40, false) AS r")).r);
+    assert.equal(r.ok, true);
+    assert.ok(Number(r.gross_usdt) <= 4000 + 1e-6);
+    assert.ok(Math.abs(Number(r.net_usdt)) <= 2000 + 1e-6);
+    total += Number(r.trades);
+  }
+  assert.ok(total > 0, "bots made some exchanges");
+  const rows = await db.query("SELECT is_bot, usdt_micros, side FROM app.tk_exchanges");
+  assert.ok(rows.rows.every((r) => r.is_bot));
+  assert.ok(rows.rows.every((r) => Number(r.usdt_micros) <= 300e6 + 1));
+  assert.ok(Number((await q1(db, "SELECT count(*) AS n FROM app.tk_price_history")).n) >= total);
+  assert.deepEqual(await identities(db), { supply: true, usdt: true });
+  const st = await state(db);
+  assert.ok(Math.abs(Number(st.premium)) < 0.05, "a few ticks do not blow the price up");
+  await db.query("SELECT app.set_bots_enabled(false)");
+  const off = ledger.asObj((await q1(db, "SELECT app.bot_exchange_tick() AS r")).r);
+  assert.equal(off.skipped, "bots_disabled");
 });

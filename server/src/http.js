@@ -49,6 +49,7 @@ function publicAccount(account) {
     user_id: account.user_id,
     balance_cents: Number(account.balance_cents),
     escrow_cents: Number(account.escrow_cents),
+    usdt_micros: Number(account.usdt_micros || 0),
     updated_at: account.updated_at,
   };
 }
@@ -97,6 +98,7 @@ async function userBundle(db, userId) {
     me: {
       client_cents: Number(account.balance_cents),
       escrow_cents: Number(account.escrow_cents),
+      usdt_micros: Number(account.usdt_micros || 0),
       minted_cents: minted,
       burned_cents: burned,
     },
@@ -162,6 +164,10 @@ function createServer(db, opts) {
         return send(res, 200, { ok: true, leaderboard: board, board_meta: board.meta || {} }, origin);
       }
 
+      if (req.method === "GET" && path === "/market") {
+        return send(res, 200, await ledger.tkMarket(db), origin);
+      }
+
       const payload = auth.requireUser(req, process.env.JWT_SECRET);
       const userId = payload.sub;
 
@@ -214,6 +220,21 @@ function createServer(db, opts) {
           account: publicAccount(result.account),
           identity: totals.ok,
         }, origin);
+      }
+
+      if (req.method === "POST" && path === "/exchange/quote") {
+        const body = await readBody(req);
+        const side = body.side === "sell" ? "sell" : "buy";
+        const amount = side === "buy" ? Number(body.usdt_micros) : Number(body.tk_cents);
+        return send(res, 200, Object.assign({ ok: true }, await ledger.tkQuote(db, side, amount)), origin);
+      }
+
+      if (req.method === "POST" && path === "/exchange") {
+        const body = await readBody(req);
+        const out = await ledger.tkExchange(db, userId, body);
+        if (out && out.ok === false) return send(res, 409, out, origin);
+        const totals = await ledger.supplyTotals(db);
+        return send(res, 200, Object.assign({}, out, { identity: totals.ok, usdt_identity: totals.usdt_ok }), origin);
       }
 
       if (req.method === "GET" && path === "/admin/overview") {

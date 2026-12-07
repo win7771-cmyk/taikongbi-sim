@@ -3,7 +3,10 @@
 const crypto = require("crypto");
 const T = require("../../site/js/pricing.js");
 
-const SIGNUP_CENTS = T.coinsToCents(T.INITIAL_CLIENT_COINS);
+// New accounts get simulated USDT, not TK. Old accounts kept their 1,000,000 TK.
+const SIGNUP_CENTS = 0;
+const LEGACY_SIGNUP_CENTS = T.coinsToCents(T.INITIAL_CLIENT_COINS);
+const SIGNUP_USDT_MICROS = 10000 * 1000000;
 const LARGE_NOTIONAL_CENTS = 50000 * 100;
 
 
@@ -47,6 +50,7 @@ async function supplyTotals(db) {
   const treasury = Number(row.treasury_cents || 0);
   const clientEquity = Number(row.client_equity_cents || 0);
   const reserve = Number(row.reserve_usdt || 0);
+  const u = (await db.query("SELECT app.usdt_identity_ok() AS ok")).rows[0];
   return {
     issued_cents: issued,
     minted_cents: minted,
@@ -57,7 +61,9 @@ async function supplyTotals(db) {
     treasury_cents: treasury,
     client_equity_cents: clientEquity,
     reserve_usdt: reserve,
+    reserve_micros: Number(row.reserve_micros || 0),
     ok: circulating === balances + escrow && circulating === issued + minted - burned && treasury >= 0,
+    usdt_ok: !!(u && u.ok),
   };
 }
 
@@ -101,6 +107,30 @@ async function leaderboard(db) {
   ]));
   list.meta = parsed.meta;
   return list;
+}
+
+async function tkMarket(db) {
+  const { rows } = await db.query("SELECT app.tk_market(24) AS r");
+  return asObj(rows[0].r);
+}
+
+async function tkQuote(db, side, amount) {
+  const { rows } = await db.query("SELECT app.tk_quote($1, $2) AS r", [side, Math.floor(Number(amount) || 0)]);
+  return asObj(rows[0].r);
+}
+
+/** Atomic USDT <-> TK exchange. req: { side, usdt_micros | tk_cents, expected_price, request_id } */
+async function tkExchange(db, userId, req) {
+  const body = Object.assign({}, req || {});
+  if (!body.request_id) body.request_id = crypto.randomUUID();
+  const { rows } = await db.query("SELECT app.tk_exchange($1, $2::jsonb) AS r", [userId, JSON.stringify(body)]);
+  return asObj(rows[0].r);
+}
+
+/** Test/helper: swap USDT for TK at the current price (default: the whole grant). */
+async function buyTk(db, userId, usdt) {
+  const micros = Math.round((usdt == null ? 10000 : usdt) * 1000000);
+  return tkExchange(db, userId, { side: "buy", usdt_micros: micros, request_id: "fund-" + crypto.randomUUID() });
 }
 
 async function getAccount(db, userId) {
@@ -163,6 +193,12 @@ async function insertSnapshot(t, row) {
 
 module.exports = {
   SIGNUP_CENTS,
+  LEGACY_SIGNUP_CENTS,
+  SIGNUP_USDT_MICROS,
+  tkMarket,
+  tkQuote,
+  tkExchange,
+  buyTk,
   LARGE_NOTIONAL_CENTS,
   normalizeEmail,
   newUserId,

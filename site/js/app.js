@@ -1,5 +1,6 @@
 (function () {
   var T = window.TKB;
+  var EX = window.TKB_EX;
   var STORAGE_KEY = "taikongbi-sim-v1";
   var MARKET_CACHE_KEY = "taikongbi-sim-market-v1";
   var REF_CENTS = 1000000;
@@ -18,6 +19,11 @@
   var boardMeta = null;
   var boardFilter = "all";
   var supplyTotals = null;
+  var tkMarket = null;
+  var tkMarketAt = 0;
+  var exDraft = { side: "buy", amount: "" };
+  var exBusy = false;
+  var exConfirm = null;
   var authStep = null;
   var sessionPending = false;
   var otpSentAt = 0;
@@ -194,13 +200,18 @@
 
   function freshState(note) {
     var s = T.createState();
+    // Like a new signup: 10,000 simulated USDT and no TK; buy TK on the wallet page.
+    s.system_cents += s.client_cents;
+    s.client_cents = 0;
+    s.usdt_micros = EX.P.GRANT_MICROS;
+    s.exchanges = [];
     s.events.unshift({
       seq: s.event_seq++,
       ts: new Date().toISOString(),
       kind: "reset",
       amount_cents: 0,
       supply_cents: s.supply_cents,
-      note: note || "模拟开始 · 钱包 1,000,000 枚 · 初始发行 10 亿枚 · 储备 10,000,000 USDT",
+      note: note || "模拟开始 · 钱包 10,000 模拟 USDT（不可提现）· 先在钱包兑换成太空币再下期权",
     });
     return s;
   }
@@ -224,6 +235,8 @@
       if (!raw) return freshState();
       var parsed = JSON.parse(raw);
       if (T.upgradeDemoState) T.upgradeDemoState(parsed);
+      if (!Number.isInteger(parsed.usdt_micros)) parsed.usdt_micros = 0; // older trial wallets keep their TK
+      if (!Array.isArray(parsed.exchanges)) parsed.exchanges = [];
       if (!validState(parsed)) return freshState("存档无法校验，已回到起点");
       return parsed;
     } catch (err) {
@@ -253,6 +266,9 @@
       supply_cents: bundle.totals ? Number(bundle.totals.circulating_cents || 0) : 0,
       system_cents: bundle.totals ? Number(bundle.totals.treasury_cents || 0) : 0,
       issued_cents: bundle.totals ? Number(bundle.totals.issued_cents || 0) : 0,
+      usdt_micros: Number(me.usdt_micros != null ? me.usdt_micros : (account.usdt_micros || 0)),
+      exchanges: bundle.exchanges || [],
+      usdt_events: bundle.usdt_events || [],
       positions: bundle.positions || [],
       events: bundle.events || [],
       next_id: 1,
@@ -265,6 +281,250 @@
     adminData = null;
     if (window.TKB_API) TKB_API.clearToken();
     state = loadState();
+  }
+
+  // ---------- TK market (币价) ----------
+  function marketSnap() {
+    if (tkMarket) return tkMarket;
+    return { reserve_micros: 0, outstanding_cents: 0, pressure_usdt: 0, as_of: new Date().toISOString(), history: [], change: 0 };
+  }
+
+  function tkSpot() {
+    return EX.spotFromMarket(marketSnap(), Date.now());
+  }
+
+  function mergeMarket(m) {
+    if (!m || !(Number(m.base_price) > 0)) return;
+    var keep = tkMarket || {};
+    tkMarket = Object.assign({}, keep, m);
+    if (!m.history && keep.history) tkMarket.history = keep.history;
+    tkMarketAt = Date.now();
+  }
+
+  function loadTkMarket() {
+    if (!apiOn() || !TKB_API.tkMarket) return Promise.resolve();
+    return TKB_API.tkMarket(24).then(function (res) {
+      if (res && res.status === 200 && res.json && res.json.ok) {
+        tkMarket = res.json;
+        tkMarketAt = Date.now();
+      }
+    }).catch(function () { /* keep last */ });
+  }
+
+  function fmtU(micros, signed) {
+    var n = Number(micros) || 0;
+    var t = EX.formatUsdt(Math.abs(n));
+    if (signed) return (n > 0 ? "+" : n < 0 ? "−" : "") + t;
+    return (n < 0 ? "−" : "") + t;
+  }
+
+  function fmtPx(p) { return EX.formatPrice(p); }
+
+  function tkToUsdtMicros(cents, price) {
+    return Math.round(Number(cents || 0) * (price || 0.01) * 10000);
+  }
+
+  function changeChip(ch) {
+    var c = Number(ch) || 0;
+    var cls = c > 0.00005 ? "up" : c < -0.00005 ? "down" : "flat";
+    return '<span class="chg ' + cls + '">' + (c > 0 ? "+" : "") + (c * 100).toFixed(2) + "%</span>";
+  }
+
+  function sparkline(hist, w, h) {
+    var pts = (hist || []).filter(function (r) { return r && r[1] > 0; });
+    if (pts.length < 2) return '<div class="spark-empty muted">走势图：兑换开始后会出现</div>';
+    var xs = pts.map(function (r) { return Number(r[0]); });
+    var ys = [];
+    pts.forEach(function (r) { ys.push(Number(r[1])); ys.push(Number(r[2])); });
+    var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs);
+    var y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
+    if (y1 - y0 < y1 * 0.002) { var mid = (y1 + y0) / 2; y0 = mid * 0.999; y1 = mid * 1.001; }
+    function X(v) { return x1 > x0 ? ((v - x0) / (x1 - x0)) * (w - 4) + 2 : w / 2; }
+    function Y(v) { return h - 3 - ((v - y0) / (y1 - y0)) * (h - 6); }
+    var mk = pts.map(function (r, i) { return (i ? "L" : "M") + X(r[0]).toFixed(1) + " " + Y(r[1]).toFixed(1); }).join(" ");
+    var bs = pts.map(function (r, i) { return (i ? "L" : "M") + X(r[0]).toFixed(1) + " " + Y(r[2]).toFixed(1); }).join(" ");
+    var dl = pts[pts.length - 1][1] - pts[0][1];
+    var up = dl > pts[0][1] * 0.0002 ? "up" : (dl < -pts[0][1] * 0.0002 ? "down" : "flat");
+    return '<svg class="spark" viewBox="0 0 ' + w + " " + h + '" width="100%" height="' + h + '" preserveAspectRatio="none" aria-label="24 小时币价走势">'
+      + '<path d="' + bs + '" class="spark-base"/><path d="' + mk + '" class="spark-mkt ' + up + '"/></svg>'
+      + '<div class="spark-legend muted"><span><i class="lg-mkt ' + up + '"></i>市场价</span><span><i class="lg-base"></i>基础价</span><span>近 24 小时</span></div>';
+  }
+
+  function renderTkMarketCard(withStats) {
+    var m = marketSnap();
+    var sp = tkSpot();
+    var html = '<section class="panel tk-card">'
+      + '<div class="tk-head"><div><div class="k">太空币币价（USDT / 枚）</div>'
+      + '<div class="tk-price">' + fmtPx(sp.price) + " " + changeChip(m.change) + "</div>"
+      + '<div class="muted tk-sub">基础价 ' + fmtPx(sp.base) + " · 买卖溢价 " + (sp.premium >= 0 ? "+" : "") + (sp.premium * 100).toFixed(2) + "%</div></div></div>"
+      + sparkline((m.history || []).length ? (m.history || []).concat([[Date.now(), sp.price, sp.base]]) : [], 320, 64);
+    if (withStats) {
+      var out = Number(m.outstanding_cents || 0);
+      html += '<div class="stat-grid">'
+        + stat("储备 USDT", fmtU(m.reserve_micros))
+        + stat("在外流通", coins(out))
+        + stat("基础价", fmtPx(sp.base))
+        + stat("市场价", fmtPx(sp.price))
+        + stat("系统库存", coins(m.treasury_cents || 0))
+        + stat("24h 兑换", ((m.volume && m.volume.trades) || 0) + " 笔")
+        + "</div>"
+        + '<p class="muted">基础价 = 储备 ÷ 在外流通（真人和机器人手里的太空币，含持仓托管；系统库存不算）。市场价 = 基础价 ×（1 + 溢价），溢价由最近的净买入决定，买多了涨、卖多了跌，最多 ±20%，2 小时减半回到 0。'
+        + (m.usdt_ok === false || m.supply_ok === false ? " ⚠️ 账本校验未通过。" : " 两条账本恒等式都成立。") + "</p>";
+    }
+    html += "</section>";
+    return html;
+  }
+
+  function exAvailable() {
+    return exDraft.side === "buy" ? Number(state.usdt_micros || 0) : Number(state.client_cents || 0);
+  }
+
+  function exAmountUnits() {
+    var t = String(exDraft.amount || "").replace(/[,，\s]/g, "");
+    var n = Number(t);
+    if (!(n > 0)) return 0;
+    return exDraft.side === "buy" ? Math.floor(n * 1000000) : Math.floor(n * 100);
+  }
+
+  function exPreview() {
+    var amt = exAmountUnits();
+    if (!amt) return { error: "", quote: null };
+    var q = EX.quoteFromMarket(marketSnap(), exDraft.side, amt, Date.now());
+    if (!q.ok) return { error: q.error, quote: null };
+    var err = "";
+    if (exDraft.side === "buy" && amt < EX.P.MIN_BUY_MICROS) err = "至少兑换 1 USDT";
+    else if (exDraft.side === "sell" && amt < EX.P.MIN_SELL_CENTS) err = "至少卖出 100 枚";
+    else if (amt > exAvailable()) err = exDraft.side === "buy" ? "USDT 余额不足" : "可用太空币不足（持仓托管的不算）";
+    return { error: err, quote: q };
+  }
+
+  function renderExchangeBill() {
+    var pv = exPreview();
+    var q = pv.quote;
+    if (!q) return '<p class="muted">' + esc(pv.error || (exDraft.side === "buy" ? "输入要花多少 USDT，下面会算出能换多少太空币。" : "输入要卖多少太空币，下面会算出能拿回多少 USDT。")) + "</p>";
+    var html = "";
+    if (q.side === "buy") {
+      html += '<div class="row"><span>预计得到</span><b>' + coins(q.tk_cents) + "</b></div>";
+      html += '<div class="row"><span>支付</span><b>' + fmtU(q.gross_micros) + " USDT</b></div>";
+    } else {
+      html += '<div class="row"><span>预计拿回</span><b>' + fmtU(q.usdt_micros) + " USDT</b></div>";
+      html += '<div class="row"><span>卖出</span><b>' + coins(q.tk_cents) + "</b></div>";
+    }
+    html += '<div class="row"><span>成交均价</span><b>' + fmtPx(q.avg_price) + "</b></div>"
+      + '<div class="row"><span>滑点（比现在市场价）</span><b class="' + (Math.abs(q.slippage) > 0.01 ? "warn" : "") + '">' + (q.slippage >= 0 ? "+" : "") + (q.slippage * 100).toFixed(2) + "%</b></div>"
+      + '<div class="row"><span>兑换费 0.2%</span><b>' + fmtU(q.fee_micros) + " USDT</b></div>"
+      + '<div class="row"><span>成交后市场价</span><b>' + fmtPx(q.spot_after) + "</b></div>";
+    if (pv.error) html += '<p class="err">' + esc(pv.error) + "</p>";
+    else if (Math.abs(q.slippage) > 0.03) html += '<p class="warn">这一笔比较大，滑点超过 3%，可以分几次换。</p>';
+    return html;
+  }
+
+  function renderExchange() {
+    var buy = exDraft.side === "buy";
+    var sp = tkSpot();
+    var html = '<h2 class="section" id="exchange">兑换</h2><section class="card exchange">'
+      + '<div class="ex-bal"><span><small>模拟 USDT</small><b>' + fmtU(state.usdt_micros || 0) + "</b></span>"
+      + "<span><small>可用太空币</small><b>" + coins(state.client_cents) + "</b></span></div>"
+      + '<p class="muted ex-worth">太空币折合约 ' + fmtU(tkToUsdtMicros(state.client_cents + (state.escrow_cents || 0), sp.base)) + " USDT（含托管，按基础价 " + fmtPx(sp.base) + "）</p>"
+      + '<div class="seg2" role="tablist">'
+      + '<button type="button" class="' + (buy ? "on" : "") + '" data-action="ex-side" data-value="buy">USDT → 太空币</button>'
+      + '<button type="button" class="' + (!buy ? "on" : "") + '" data-action="ex-side" data-value="sell">太空币 → USDT</button></div>'
+      + '<label class="ex-input"><span>' + (buy ? "花多少 USDT" : "卖多少太空币") + "</span>"
+      + '<input id="ex-amount" type="text" inputmode="decimal" autocomplete="off" placeholder="' + (buy ? "例如 1000" : "例如 100000") + '" value="' + esc(exDraft.amount) + '"></label>'
+      + '<div class="quick ex-quick">'
+      + [["0.25", "1/4"], ["0.5", "一半"], ["1", "全部"]].map(function (x) {
+        return '<button type="button" data-action="ex-frac" data-value="' + x[0] + '">' + x[1] + "</button>";
+      }).join("")
+      + "</div>"
+      + '<div class="bill ex-bill" id="ex-bill">' + renderExchangeBill() + "</div>"
+      + '<button type="button" class="primary ex-go" id="ex-go" data-action="ex-submit">' + (buy ? "确认买入太空币" : "确认卖出换 USDT") + "</button>"
+      + '<p class="muted">USDT 是模拟币，不可提现，也不能换成真钱。只有太空币能在市场上买期权。'
+      + (isLive() ? "兑换记在统一账本，服务器按成交那一刻的币价算；和你看到的价差超过 1% 会请你再确认。" : "试用兑换只算在这台手机上，不入总账、不影响真实币价。")
+      + "</p></section>";
+    return html;
+  }
+
+  function refreshExchangeBill() {
+    var bill = document.getElementById("ex-bill");
+    if (bill) bill.innerHTML = renderExchangeBill();
+    var go = document.getElementById("ex-go");
+    if (go) {
+      var pv = exPreview();
+      go.disabled = exBusy || !pv.quote || !!pv.error;
+    }
+  }
+
+  function newRequestId() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return "r" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  }
+
+  async function submitExchange() {
+    if (exBusy) return;
+    var pv = exPreview();
+    if (!pv.quote || pv.error) { toast(pv.error || "请输入兑换数量"); return; }
+    var q = pv.quote;
+    var amt = exAmountUnits();
+    exBusy = true;
+    var btn = document.getElementById("ex-go");
+    if (btn) { btn.disabled = true; btn.textContent = "正在兑换…"; }
+    try {
+      if (isLive()) {
+        if (!exConfirm || exConfirm.side !== exDraft.side || exConfirm.amount !== amt) exConfirm = { side: exDraft.side, amount: amt, id: newRequestId() };
+        var body = { side: exDraft.side, expected_price: q.avg_price, request_id: exConfirm.id };
+        if (exDraft.side === "buy") body.usdt_micros = amt; else body.tk_cents = amt;
+        var res = await TKB_API.exchange(body);
+        if (res.status === 409 && res.json && res.json.code === "PRICE_CHANGED") {
+          if (res.json.market) mergeMarket(res.json.market);
+          exConfirm = null;
+          toast("币价刚变了，新均价 " + fmtPx(res.json.quote && res.json.quote.avg_price) + "，看一眼再确认");
+          return;
+        }
+        if (res.status !== 200 || !res.json || !res.json.ok) {
+          toast((res.json && res.json.error) || "兑换失败");
+          return;
+        }
+        exConfirm = null;
+        if (res.json.market) mergeMarket(res.json.market);
+        var ex = res.json.exchange || {};
+        await refreshLive();
+        loadTkMarket().then(function () { if (route.view === "wallet" || route.view === "dash") render(); else renderHeader(); });
+        exDraft.amount = "";
+        toast(ex.side === "buy"
+          ? "已用 " + fmtU(ex.usdt_micros) + " USDT 换到 " + formatCoins(ex.tk_cents) + " 枚太空币"
+          : "已卖出 " + formatCoins(ex.tk_cents) + " 枚，拿回 " + fmtU(ex.usdt_micros) + " USDT");
+      } else {
+        var r = EX.applyTrial(state, q, new Date().toISOString());
+        if (!r.ok) { toast(r.error); return; }
+        T.identityHolds(state);
+        save();
+        exDraft.amount = "";
+        toast(q.side === "buy"
+          ? "试用：用 " + fmtU(q.gross_micros) + " USDT 换到 " + formatCoins(q.tk_cents) + " 枚（不入总账）"
+          : "试用：卖出 " + formatCoins(q.tk_cents) + " 枚，拿回 " + fmtU(q.usdt_micros) + " USDT（不入总账）");
+      }
+      render();
+    } catch (err) {
+      toast(err.message || "兑换失败");
+    } finally {
+      exBusy = false;
+      refreshExchangeBill();
+      var b2 = document.getElementById("ex-go");
+      if (b2) b2.textContent = exDraft.side === "buy" ? "确认买入太空币" : "确认卖出换 USDT";
+    }
+  }
+
+  function renderExchangeHistory() {
+    var rows = (state.exchanges || []).slice(0, 10);
+    if (!rows.length) return "";
+    var html = '<h2 class="section">兑换记录</h2><section class="card">';
+    rows.forEach(function (x) {
+      var buy = x.side === "buy";
+      html += '<div class="event"><div class="when">' + esc(formatWhen(x.created_at)) + "</div>"
+        + '<div class="amt ' + (buy ? "pnl-pos" : "flat") + '">' + (buy ? "+" : "−") + esc(formatCoins(x.tk_cents)) + "</div>"
+        + '<div class="note">' + (buy ? "买入太空币 · 付 " : "卖出太空币 · 拿回 ") + esc(fmtU(x.usdt_micros)) + " USDT · 均价 " + esc(fmtPx(Number(x.avg_price))) + "</div></div>";
+    });
+    return html + "</section>";
   }
 
   function refreshLive() {
@@ -341,6 +601,14 @@
     return mode + "，" + Math.floor(mins / 60) + " 小时前更新";
   }
 
+  /** Leaderboard amounts in USDT; falls back to TK x 0.01 for an older server. */
+  function boardU(r, key, signed) {
+    var map = { equity: ["equity_usdt_micros", "equity_cents"], pnl: ["pnl_usdt_micros", "pnl_cents"], realized: ["realized_pnl_usdt_micros", "realized_pnl_cents"], floating: ["floating_pnl_usdt_micros", "floating_pnl_cents"] };
+    var k = map[key];
+    var v = r[k[0]] != null ? Number(r[k[0]]) : Number(r[k[1]] || 0) * 100;
+    return fmtU(v, signed);
+  }
+
   function renderBoard(opts) {
     if (!apiOn()) return "";
     var options = opts || {};
@@ -353,10 +621,10 @@
     });
     html += "</div>";
     if (supplyTotals && supplyTotals.issued_cents) {
-      html += '<p class="muted board-rank-note">初始发行 ' + formatCoins(supplyTotals.issued_cents) + " 枚 · 累计增发 " + formatCoins(supplyTotals.minted_cents || 0) + " 枚 · 累计销毁 " + formatCoins(supplyTotals.burned_cents || 0) + " 枚 · 流通 " + formatCoins(supplyTotals.circulating_cents) + " 枚 · 系统库存 " + formatCoins(supplyTotals.treasury_cents) + " 枚 · 储备 " + Number(supplyTotals.reserve_usdt || 10000000).toLocaleString("zh-CN") + " USDT。</p>";
+      html += '<p class="muted board-rank-note">初始发行 ' + formatCoins(supplyTotals.issued_cents) + " 枚 · 累计增发 " + formatCoins(supplyTotals.minted_cents || 0) + " 枚 · 累计销毁 " + formatCoins(supplyTotals.burned_cents || 0) + " 枚 · 在外流通 " + formatCoins(supplyTotals.client_equity_cents || 0) + " 枚 · 系统库存 " + formatCoins(supplyTotals.treasury_cents) + " 枚 · 储备 " + fmtU(supplyTotals.reserve_micros || 0) + " USDT。</p>";
     }
     html += '<p class="muted board-rank-note board-stamp">' + esc(boardStamp(boardMeta)) + "。</p>";
-    html += '<p class="muted board-rank-note">权益 = 可用余额 + 持仓当前价值。盈亏 = 权益 − 开户 100 万（已兑现 + 浮动）。刚买时当前价值通常低于权利金，会先看到浮亏；没交易过的是 0。</p>';
+    html += '<p class="muted board-rank-note">统一用 USDT 计：权益 =（可用太空币 + 持仓当前价值）× 基础价 + 模拟 USDT。盈亏 = 权益 − 10,000 USDT（老账户开户的 100 万枚按 0.01 也是 10,000 USDT）。币价涨跌也会算进盈亏。刚买期权时当前价值通常低于权利金，会先看到浮亏。</p>';
     if (tab === "all") {
       html += '<p class="muted board-rank-note">真人和机器人排在同一张总榜上。下面的名次是总榜名次。</p>';
     } else if (tab === "human") {
@@ -380,10 +648,10 @@
       html += '<div class="board-me">';
       html += '<div class="k">你的名次</div>';
       html += '<div class="board-me-rank">总榜第 ' + esc(totalRank) + " 名</div>";
-      if (groupRank) html += "<p>" + groupWord + "里第 " + esc(groupRank) + " 名 · 权益 " + formatCoins(mine.equity_cents) + "</p>";
-      html += '<p class="muted">盈亏 ' + (Number(mine.pnl_cents) > 0 ? "+" : "") + formatCoins(mine.pnl_cents)
-        + " · 已兑现 " + (Number(mine.realized_pnl_cents) > 0 ? "+" : "") + formatCoins(mine.realized_pnl_cents)
-        + " · 浮动 " + (Number(mine.floating_pnl_cents) > 0 ? "+" : "") + formatCoins(mine.floating_pnl_cents) + "</p>";
+      if (groupRank) html += "<p>" + groupWord + "里第 " + esc(groupRank) + " 名 · 权益 " + boardU(mine, "equity") + " U</p>";
+      html += '<p class="muted">盈亏 ' + boardU(mine, "pnl", true) + " U"
+        + " · 已兑现 " + boardU(mine, "realized", true) + " U"
+        + " · 浮动 " + boardU(mine, "floating", true) + " U</p>";
       html += "</div>";
     } else if (isLive() && !mine) {
       html += '<div class="board-me"><p>你已登录，但还没出现在这张榜上。</p></div>';
@@ -402,18 +670,18 @@
     var rows = filtered.filter(function (r) { return !(myId && String(r.id) === String(myId)); });
     if (limit) rows = rows.slice(0, limit);
     var rankHead = "名次";
-    html += '<table class="admin-table"><thead><tr><th>' + rankHead + '</th><th>账户</th><th class="num">权益</th><th class="num">盈亏</th><th class="num">持仓</th></tr></thead><tbody>';
+    html += '<table class="admin-table"><thead><tr><th>' + rankHead + '</th><th>账户</th><th class="num">权益 U</th><th class="num">盈亏 U</th><th class="num">持仓</th></tr></thead><tbody>';
     function renderRow(r, forceMe) {
       var name = esc(r.display_name || "匿名");
       if (r.is_bot) name += ' <span class="mode-badge">🤖 机器人</span>';
       if (forceMe) name = "你 · " + name;
-      var pnl = Number(r.pnl_cents || 0);
+      var pnl = r.pnl_usdt_micros != null ? Number(r.pnl_usdt_micros) : Number(r.pnl_cents || 0);
       var cls = pnl > 0 ? "up" : (pnl < 0 ? "down" : "");
       var sign = pnl > 0 ? "+" : "";
       var trClass = forceMe || (myId && String(r.id) === String(myId)) ? ' class="is-me"' : "";
       return "<tr" + trClass + "><td>" + esc(boardRank(r, tab) || r.place || "—") + "</td><td>" + name + "</td><td class=\"num\">"
-        + formatCoins(r.equity_cents) + "</td><td class=\"num " + cls + "\">"
-        + sign + formatCoins(pnl) + "</td><td class=\"num\">" + esc(r.open_positions) + "</td></tr>";
+        + boardU(r, "equity") + "</td><td class=\"num " + cls + "\">"
+        + boardU(r, "pnl", true) + "</td><td class=\"num\">" + esc(r.open_positions) + "</td></tr>";
     }
     if (mine && (tab === "all" || (tab === "bot" && mine.is_bot) || (tab === "human" && !mine.is_bot))) {
       html += renderRow(mine, true);
@@ -1038,7 +1306,10 @@
         ? "到期涨超过 <b>" + bePct + "</b>（股价高于 " + esc(T.formatPriceCoins(p.be.price)) + "）才开始赚；之后每多涨 1%，多赚 " + coins(Math.round(p.notionalCents / 100)) + "。"
         : "到期跌超过 <b>" + bePct + "</b>（股价低于 " + esc(T.formatPriceCoins(p.be.price)) + "）才开始赚；之后每多跌 1%，多赚 " + coins(Math.round(p.notionalCents / 100)) + "。")
       + (call ? "没涨或下跌" : "没跌或上涨") + "，最多亏掉合计支付。</p>"
-      + (p.error ? '<p class="err">' + esc(p.error) + "</p>" : "");
+      + (p.error ? '<p class="err">' + esc(p.error) + "</p>" : "")
+      + (p.error && p.error.indexOf("余额不足") === 0
+        ? '<p class="ex-hint">太空币不够？你有 ' + esc(fmtU(state.usdt_micros || 0)) + ' 模拟 USDT，可以先换成太空币。<button type="button" class="ghost" data-action="goto-exchange">去兑换</button></p>'
+        : "");
     if (sessionPending) {
       button.disabled = true;
       button.textContent = "正在登录…";
@@ -1160,7 +1431,12 @@
       + "<h3>手续费</h3><p>名义本金的 0.2%，下单时立即销毁，不退。</p>"
       + "<h3>提前平仓</h3><p>到期前随时可以在持仓里点「立即平仓」，按当前价值卖回给系统：当前价值用期权公式算（利率按 0，不含 8% 加价），再扣名义本金 0.2% 的手续费（销毁），剩下的马上回到余额。拿回的比权利金多，多出来的由系统增发；比权利金少，差额销毁。登录账户只能在这只股票开盘时平仓，价格由服务器现取；休市时按钮会显示「休市中，开盘后可平仓」。</p>"
       + "<h3>到期赚多少</h3><p>看涨赔付 = 名义 × max(结算价 / 行权价 − 1, 0)；看跌赔付 = 名义 × max(1 − 结算价 / 行权价, 0)。最大亏损就是合计支付（权利金 + 手续费）。</p>"
-      + "<h3>发行、库存和手续费</h3><p>太空币初始发行 10 亿枚，存在系统库存里。开户从库存拨入 100 万枚，不再另外增发。客户赚了，系统增发赔付；亏了，销毁亏损的权利金。手续费下单时立即销毁，不退。净值 = 储备 1,000 万 USDT ÷ 流通量，起始 0.01 USDT/枚。机器人和真人都计入流通量。</p>"
+      + "<h3>USDT 和太空币</h3><p>新开户（真人和机器人）送 10,000 模拟 USDT，放在钱包里。USDT 是假的，不能提现、不能换成真钱，也不能直接买期权；在「钱包 → 兑换」里换成太空币（TK）后才能下单，也可以随时把太空币卖回 USDT。开始时 1 枚 = 0.01 USDT，10,000 USDT ≈ 100 万枚。老账户保留原来的 100 万枚和持仓，不另外补 USDT，想体验可以卖一部分太空币。</p>"
+      + "<h3>币价怎么动</h3><p class=\"formula\">基础价 = USDT 储备 ÷ 在外流通的太空币</p>"
+      + "<p>在外流通 = 真人和机器人手里的太空币（含持仓托管的权利金），系统库存里没卖出去的不算。上线时储备按 0.01 USDT/枚 给已有的太空币足额准备，所以基础价从正好 0.01 开始。按基础价买卖本身不改变基础价：买的时候 USDT 进储备、太空币从库存出来，分子分母同比例变；库存卖完后按成交价增发，同样不稀释。客户期权赚了增发 → 基础价跌；亏了和手续费销毁 → 基础价涨。</p>"
+      + "<p class=\"formula\">市场价 = 基础价 ×（1 + 溢价），溢价 = 20% × tanh(最近净买入 USDT ÷ 100,000)</p>"
+      + "<p>最近净买入 = 买入 USDT − 卖出 USDT，每 2 小时减半，所以没人交易时溢价慢慢回到 0。溢价最多 ±20%。一笔单按它自己把溢价推上去（或压下去）的平均值成交，单子越大滑点越大：没人交易时一次买 1 万 USDT，均价大约比基础价贵 1%（另收 0.2% 兑换费）。溢价部分和 0.2% 兑换费都留在储备里，会抬高基础价，相当于分给所有持币人。机器人也会按各自性格偶尔小额兑换（每笔不超过 300 USDT，每 5 分钟合计不超过 4,000 USDT）。</p>"
+      + "<h3>发行、库存和手续费</h3><p>太空币初始发行 10 亿枚，存在系统库存里，兑换时从库存卖出、卖回时收回库存。客户赚了，系统增发赔付；亏了，销毁亏损的权利金。期权手续费下单时立即销毁，不退。</p>"
       + "<h3>太空币计价</h3><p>股价 1:1 记为太空币，不换汇：茅台 1000 元 = 1000 太空币，腾讯 700 港元 = 700 太空币，英伟达 500 美元 = 500 太空币。</p>"
       + "<h3>交易时间（北京时间）</h3><p>A股 9:30–11:30、13:00–15:00；港股 9:30–12:00、13:00–16:00；美股 21:30–次日04:00（夏令时）/ 22:30–次日05:00（冬令时）。周末休市。已按上交所、港交所、纽交所公布的 2026–2027 年休市和半日市安排显示（A股 2027 年官方日历尚未发布）。</p>"
       + "<h3>行情</h3><p>页面打开时，浏览器直接向腾讯行情约每 4 秒取一次最新价（只更新价格和涨跌幅；波动率仍用快照）。港股免费行情大约晚 15 分钟。取不到时退回快照。"
@@ -1537,10 +1813,14 @@
       return '<section class="panel">'
         + '<div class="k">可用余额</div>'
         + '<div class="nav-hero">' + coins(state.client_cents) + "</div>"
-        + "<p>这是你登录后的账户，记在统一账本里。开户时从系统库存拨入 1,000,000 枚虚拟太空币。</p>"
+        + '<p class="muted">模拟 USDT ' + fmtU(state.usdt_micros || 0) + "（不可提现）</p>"
+        + "<p>这是你登录后的账户，记在统一账本里。新开户送 10,000 模拟 USDT，在下面兑换成太空币后才能买期权；老账户保留原来的太空币。</p>"
         + (email ? '<p class="muted">已登录 ' + esc(email) + "。换手机只要再用这个邮箱登录，账户还在。</p>" : "")
         + '<p class="muted">托管中的权利金 ' + coins(state.escrow_cents) + "，到期赚了由系统增发赔付，亏了销毁。</p>"
         + "</section>"
+        + renderExchange()
+        + renderTkMarketCard(false)
+        + renderExchangeHistory()
         + renderLedgerPreview(20)
         + '<section class="card" style="margin-top:12px">'
         + '<button type="button" class="ghost" data-action="logout">退出登录</button>'
@@ -1549,9 +1829,13 @@
     return '<section class="panel">'
       + '<div class="k">可用余额</div>'
       + '<div class="nav-hero">' + coins(state.client_cents) + "</div>"
-      + "<p>这是本机试用，不计入统一账本。起始给你 1,000,000 枚虚拟太空币。</p>"
+      + '<p class="muted">模拟 USDT ' + fmtU(state.usdt_micros || 0) + "（不可提现）</p>"
+      + "<p>这是本机试用，不计入统一账本。起始给你 10,000 模拟 USDT，在下面兑换成太空币再去买期权。</p>"
       + '<p class="muted">余额、持仓和流水只保存在这台手机的浏览器里。清掉浏览器数据或换一台手机，记录就没了。</p>'
       + "</section>"
+      + renderExchange()
+      + renderTkMarketCard(false)
+      + renderExchangeHistory()
       + renderLedgerPreview(20)
       + '<section class="card" style="margin-top:12px">'
       + "<p>重置会把这台手机上的试用钱包、持仓和流水全部回到起点。不会影响已登录的统一账本。</p>"
@@ -1656,10 +1940,11 @@
         + stat("系统库存", coins(state.system_cents))
         + stat("托管权利金", coins(state.escrow_cents))
         + stat("可用余额", coins(state.client_cents))
-        + stat("储备 USDT", ((session.me.totals && session.me.totals.reserve_usdt) || 10000000).toLocaleString("zh-CN"))
+        + stat("模拟 USDT", fmtU(state.usdt_micros || 0))
         + "</div>"
-        + "<p>初始发行 10 亿枚，储备 1,000 万 USDT，起始净值 0.01 USDT/枚。开户从库存拨入 100 万枚。客户赚了系统增发赔付，亏了销毁；手续费销毁。机器人和真人都计入流通量。净值 = 储备 / 流通量。</p>"
-        + "</section>";
+        + "<p>初始发行 10 亿枚。新开户送 10,000 模拟 USDT，用 USDT 向系统库存买太空币，USDT 进储备。客户赚了系统增发赔付，亏了销毁；手续费销毁。机器人和真人都计入在外流通。</p>"
+        + "</section>"
+        + renderTkMarketCard(true);
       if (session.me.profile && session.me.profile.is_admin) {
         html += '<section class="card" style="margin-top:12px"><p>你是管理员，可以看全部客户、系统盈亏和每只股票的敞口。</p>'
           + '<button type="button" class="primary" data-action="goto" data-value="admin">打开管理页</button></section>';
@@ -1673,9 +1958,9 @@
     }
     var ok = T.identityHolds(state);
     var html = '<section class="panel">'
-      + '<div class="k">币净值 · 储备 / 流通量</div>'
-      + '<div class="nav-hero">' + formatNav(T.nav(state)) + "</div>"
-      + '<p class="muted">USDT / 枚。这是本机试用账，不计入统一账本。</p>'
+      + '<div class="k">我的试用账户</div>'
+      + '<div class="nav-hero">' + coins(state.client_cents) + "</div>"
+      + '<p class="muted">模拟 USDT ' + fmtU(state.usdt_micros || 0) + "。这是本机试用账，不计入统一账本。</p>"
       + '<div class="stat-grid">'
       + stat("初始发行", coins(T.coinsToCents(T.INITIAL_SUPPLY_COINS)))
       + stat("累计增发", coins(state.minted_cents || 0))
@@ -1684,12 +1969,13 @@
       + stat("系统库存", coins(state.system_cents))
       + stat("托管权利金", coins(state.escrow_cents))
       + stat("我的余额", coins(state.client_cents))
-      + stat("储备 USDT", Number(T.RESERVE_USDT).toLocaleString("zh-CN"))
+      + stat("模拟 USDT", fmtU(state.usdt_micros || 0))
       + "</div>"
-      + '<p class="muted">储备 10,000,000 USDT。净值 = 储备 / 流通量，起始 0.01 USDT/枚。</p>'
+      + '<p class="muted">试用的兑换按统一账本的当前币价算，但只记在这台手机上。</p>'
       + "<p>" + (ok ? "账本平衡：初始发行 + 累计增发 − 累计销毁 = 流通量 = 余额 + 系统库存 + 托管。" : "账本不平，建议在钱包里重置。") + "</p>"
       + "<p>系统是唯一对手方，不对冲。你赚钱，系统增发赔付；你亏钱，销毁亏损部分。手续费下单时销毁。</p>"
       + "</section>";
+    html += renderTkMarketCard(true);
     html += '<h2 class="section">增发 / 销毁记录</h2><section class="card">';
     if (!state.events.length) {
       html += '<p class="empty">还没有流水。</p>';
@@ -1729,6 +2015,13 @@
     }
     if (chip) chip.disabled = false;
     document.getElementById("balance").innerHTML = coins(state.client_cents);
+    var ub = document.getElementById("balance-usdt");
+    if (ub) ub.textContent = "USDT " + fmtU(state.usdt_micros || 0);
+    var pl = document.getElementById("tk-price");
+    if (pl) {
+      var sp0 = tkSpot();
+      pl.innerHTML = "币价 " + fmtPx(sp0.price) + " U " + changeChip(marketSnap().change);
+    }
     if (isLive()) {
       var mail = session.me.profile && session.me.profile.email ? session.me.profile.email : "已登录";
       nav.innerHTML = esc(mail) + ' <span class="mode-badge live">统一账本</span>';
@@ -1736,7 +2029,7 @@
     } else {
       nav.innerHTML = apiOn()
         ? '<span class="mode-badge">试用</span> 不入总账'
-        : "净值 " + formatNav(T.nav(state)) + " USDT";
+        : '<span class="mode-badge">试用</span> 不入总账';
       if (chip) {
         chip.style.display = apiOn() ? "" : "none";
         chip.textContent = "登录";
@@ -2307,6 +2600,31 @@
       return;
     }
     if (action === "submit-order") { placeOrder(); return; }
+    if (action === "goto-exchange") {
+      exDraft.side = "buy";
+      go("wallet");
+      setTimeout(function () { var ex = document.getElementById("exchange"); if (ex) ex.scrollIntoView({ block: "start" }); }, 60);
+      return;
+    }
+    if (action === "ex-side") {
+      exDraft.side = value === "sell" ? "sell" : "buy";
+      exDraft.amount = "";
+      exConfirm = null;
+      render();
+      return;
+    }
+    if (action === "ex-frac") {
+      var avail = exAvailable();
+      var frac = Number(value) || 0;
+      var units = Math.floor(avail * frac);
+      exDraft.amount = exDraft.side === "buy" ? (Math.floor(units / 10000) / 100).toFixed(2) : (Math.floor(units) / 100).toFixed(2);
+      var ei = document.getElementById("ex-amount");
+      if (ei) ei.value = exDraft.amount;
+      exConfirm = null;
+      refreshExchangeBill();
+      return;
+    }
+    if (action === "ex-submit") { submitExchange(); return; }
     if (action === "more-stocks") {
       marketShown[value] = Math.max(MARKET_PAGE, marketShown[value] || MARKET_PAGE) + MARKET_PAGE;
       refreshMarketList(value);
@@ -2360,6 +2678,12 @@
       refreshMarketList(mid);
       return;
     }
+    if (event.target.id === "ex-amount") {
+      exDraft.amount = event.target.value;
+      exConfirm = null;
+      refreshExchangeBill();
+      return;
+    }
     if (event.target.id === "notional") {
       draft.notional = event.target.value;
       var cents = parseNotional(draft.notional);
@@ -2393,6 +2717,18 @@
   loadMarket(false);
   scheduleLive(400);
   var boot = (window.TKB_API && TKB_API.restoreSession) ? TKB_API.restoreSession() : Promise.resolve();
+  loadTkMarket().then(function () { render(); });
+  setInterval(function () {
+    if (document.hidden) return;
+    loadTkMarket().then(function () {
+      renderHeader();
+      if (route.view === "dash") render();
+      else if (route.view === "wallet") {
+        var ae = document.activeElement;
+        if (ae && ae.id === "ex-amount") refreshExchangeBill(); else render();
+      }
+    });
+  }, 30000);
   boot.then(function () {
     return Promise.all([refreshLive(), loadBoard()]);
   }).then(function () {
