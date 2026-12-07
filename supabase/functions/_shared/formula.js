@@ -47,6 +47,17 @@ export function todayBeijing(now) {
   return bj.toISOString().slice(0, 10);
 }
 
+// A new option is always struck at the money, so its premium rate (0.4σ√(T/365)×1.08) does not
+// depend on the price — only the strike moves. Small moves between the page and the server
+// (e.g. US overnight ticks every few seconds) therefore fill at the server price instead of
+// bouncing the order back; only a move above PRICE_TOLERANCE asks the customer to look again.
+export const PRICE_TOLERANCE = 0.005;
+export function pricesMoved(a, b, tol) {
+  const t = tol == null ? PRICE_TOLERANCE : tol;
+  if (!(a > 0) || !(b > 0)) return a !== b;
+  return Math.abs(a - b) / Math.max(a, b) > t;
+}
+
 export function pricesDiffer(a, b) {
   if (!(a > 0) || !(b > 0)) return a !== b;
   return Math.abs(a - b) / Math.max(a, b) > 1e-6 && Math.abs(a - b) >= 5e-5;
