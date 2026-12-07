@@ -118,7 +118,7 @@
   var BATCH = 60;
 
   /** Large lists are split into batches of 60 codes (one request each, in parallel). */
-  function fetchQuotes(underlyings) {
+  function fetchTencent(underlyings) {
     var list = underlyings || [];
     if (!list.length) return Promise.resolve({});
     if (list.length > BATCH) {
@@ -131,6 +131,85 @@
       });
     }
     return fetchBatch(list);
+  }
+
+  // ---- US extended hours (夜盘 / 盘前 / 盘后): Tencent has no trades then, our us_quotes function relays them ----
+  var EXT_MAX = 60;
+
+  function extendedEndpoint() {
+    var cfg = root.TKB_CONFIG;
+    if (!cfg || !cfg.supabaseUrl || !cfg.supabaseAnonKey || cfg.apiBase) return null;
+    return String(cfg.supabaseUrl).replace(/\/+$/, "") + "/functions/v1/us_quotes";
+  }
+
+  /** ET minutes since midnight and weekday for an instant. */
+  function etClock(date) {
+    var off = usDst(date) ? -4 : -5;
+    var d = new Date(date.getTime() + off * 3600000);
+    return { minutes: d.getUTCHours() * 60 + d.getUTCMinutes(), day: d.getUTCDay() };
+  }
+
+  /** The US regular session (09:30-16:00 ET, Mon-Fri) is covered by Tencent; every other hour may need the extended feed. */
+  function extendedWanted(date) {
+    var c = etClock(date || new Date());
+    if (c.day >= 1 && c.day <= 5 && c.minutes >= 570 && c.minutes < 960) return false;
+    return true;
+  }
+
+  function sessionOfTime(date) {
+    var m = etClock(date).minutes;
+    if (m < 240 || m >= 1200) return "overnight";
+    if (m < 570) return "pre";
+    if (m < 960) return "regular";
+    return "post";
+  }
+
+  function fetchExtended(symbols) {
+    var url = extendedEndpoint();
+    if (!url || !symbols.length) return Promise.resolve({});
+    var cfg = root.TKB_CONFIG;
+    return fetch(url + "?symbols=" + encodeURIComponent(symbols.slice(0, EXT_MAX).join(",")), {
+      cache: "no-store",
+      headers: { apikey: cfg.supabaseAnonKey, Authorization: "Bearer " + cfg.supabaseAnonKey },
+    }).then(function (res) {
+      if (!res.ok) throw new Error("extended HTTP " + res.status);
+      return res.json();
+    }).then(function (json) { return (json && json.quotes) || {}; });
+  }
+
+  /** Use the extended tick when it is at least a minute newer than Tencent's. */
+  function mergeExtended(ticks, list, ext) {
+    list.forEach(function (u) {
+      var e = ext[String(u.symbol).toUpperCase()];
+      if (!e || !(e.price > 0)) return;
+      var t = ticks[u.symbol];
+      var te = e.time ? Date.parse(e.time) : 0;
+      var tt = t && t.time ? Date.parse(t.time) : 0;
+      if (t && !(te > tt + 60000)) return;
+      ticks[u.symbol] = {
+        price: e.price,
+        prev: e.prev > 0 ? e.prev : (t ? t.price : null),
+        time: e.time,
+        delayed: false,
+        session: e.session || sessionOfTime(new Date(e.time)),
+      };
+    });
+    return ticks;
+  }
+
+  function fetchQuotes(underlyings) {
+    var list = underlyings || [];
+    var us = list.filter(function (u) { return u.market === "US"; });
+    var wantExt = us.length && extendedEndpoint() && extendedWanted(new Date());
+    var base = fetchTencent(list);
+    if (!wantExt) return base;
+    var extP = fetchExtended(us.map(function (u) { return String(u.symbol).toUpperCase(); })).catch(function () { return {}; });
+    return Promise.all([base.catch(function (err) { return err; }), extP]).then(function (res) {
+      var ticks = res[0] instanceof Error ? null : res[0];
+      var ext = res[1] || {};
+      if (!ticks && !Object.keys(ext).length) throw res[0];
+      return mergeExtended(ticks || {}, us, ext);
+    });
   }
 
   function fetchBatch(underlyings) {
@@ -164,6 +243,10 @@
     parsePayload: parsePayload,
     decodeBuffer: decodeBuffer,
     fetchQuotes: fetchQuotes,
+    fetchExtended: fetchExtended,
+    mergeExtended: mergeExtended,
+    extendedWanted: extendedWanted,
+    sessionOfTime: sessionOfTime,
     indexUnderlyings: indexUnderlyings,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
