@@ -2,6 +2,8 @@
  * Pricing used by Edge Functions. Must stay in lockstep with site/js/pricing.js:
  * premium % = 0.4 · σ · √(T/365) · 1.08; fee = 0.2% of notional.
  */
+import { fetchUsExtended, newerTick } from "./overnight.js";
+
 export const FEE_RATE = 0.002;
 export const PREMIUM_COEFF = 0.4;
 export const MARGIN = 1.08;
@@ -119,23 +121,42 @@ export function parseTencentPayload(text) {
   return out;
 }
 
-export async function livePrice(underlying, fetchImpl) {
+/**
+ * Latest tick for one stock. Tencent is the main source. With opts.extended, US stocks also look at the
+ * extended-hours feeds (夜盘 / 盘前 / 盘后) and use that tick when it is newer than Tencent's.
+ * Settlement never passes opts.extended: expiry always uses the regular close.
+ */
+export async function livePrice(underlying, fetchImpl, opts) {
   const fetchFn = fetchImpl || fetch;
   const code = tencentCode(underlying.symbol, underlying.market);
-  const res = await fetchFn("https://qt.gtimg.cn/q=" + encodeURIComponent(code), {
-    headers: { Accept: "*/*" },
-  });
-  if (!res.ok) throw new Error("行情源返回 " + res.status);
-  const buf = await res.arrayBuffer();
-  let text;
+  let tick = null;
+  let failure = null;
   try {
-    text = new TextDecoder("gbk").decode(buf);
-  } catch {
-    text = new TextDecoder("latin1").decode(buf);
+    const res = await fetchFn("https://qt.gtimg.cn/q=" + encodeURIComponent(code), {
+      headers: { Accept: "*/*" },
+    });
+    if (!res.ok) throw new Error("行情源返回 " + res.status);
+    const buf = await res.arrayBuffer();
+    let text;
+    try {
+      text = new TextDecoder("gbk").decode(buf);
+    } catch {
+      text = new TextDecoder("latin1").decode(buf);
+    }
+    const ticks = parseTencentPayload(text);
+    tick = ticks[code];
+    if (!tick || !(tick.price > 0)) throw new Error("行情源没有返回价格");
+  } catch (err) {
+    failure = err;
+    tick = null;
   }
-  const ticks = parseTencentPayload(text);
-  const tick = ticks[code];
-  if (!tick || !(tick.price > 0)) throw new Error("行情源没有返回价格");
+  if (opts && opts.extended && underlying.market === "US") {
+    try {
+      const ext = await fetchUsExtended([underlying.symbol], { fetchImpl: fetchFn, nasdaqMax: 2 });
+      tick = newerTick(tick, ext[String(underlying.symbol).toUpperCase()]);
+    } catch { /* keep Tencent */ }
+  }
+  if (!tick || !(tick.price > 0)) throw failure || new Error("行情源没有返回价格");
   return tick;
 }
 
@@ -173,6 +194,7 @@ export function buildQuote(underlying, tick, side, tenor, notionalCents) {
     price: tick.price,
     price_source: tick.source,
     price_time: tick.time,
+    price_session: tick.session || null,
     delayed: !!tick.delayed,
     quote: q,
     expiry_date: addDays(tradeDate, tenor),
