@@ -439,7 +439,7 @@
     var html = '<h2 class="section" id="exchange">兑换</h2><section class="card exchange">'
       + '<div class="ex-bal"><span><small>模拟 USDT</small><b>' + fmtU(state.usdt_micros || 0) + "</b></span>"
       + "<span><small>可用太空币</small><b>" + coins(state.client_cents) + "</b></span></div>"
-      + '<p class="muted ex-worth">太空币折合约 ' + fmtU(tkToUsdtMicros(state.client_cents + (state.escrow_cents || 0), sp.base)) + " USDT（含托管，按基础价 " + fmtPx(sp.base) + "）</p>"
+      + '<p class="muted ex-worth">太空币' + ((state.escrow_cents || 0) > 0 ? "（可用 + 托管 " + formatCoins(state.escrow_cents) + "）" : "") + '折合约 ' + fmtU(tkToUsdtMicros(state.client_cents + (state.escrow_cents || 0), sp.base)) + " USDT（按基础价 " + fmtPx(sp.base) + "）</p>"
       + '<div class="seg2" role="tablist">'
       + '<button type="button" class="' + (buy ? "on" : "") + '" data-action="ex-side" data-value="buy">USDT → 太空币</button>'
       + '<button type="button" class="' + (!buy ? "on" : "") + '" data-action="ex-side" data-value="sell">太空币 → USDT</button></div>'
@@ -1212,7 +1212,7 @@
       + (s.nextOpenLabel ? '<small class="next-open">' + esc(s.nextOpenLabel) + "</small>" : "") + "</div></section>";
     html += '<div class="stamp"><span id="market-stamp">' + marketStamp(list, m.id) + '</span><button type="button" class="link" data-action="reload-market">刷新</button></div>';
     html += feedNotice(m.id);
-    html += '<p class="muted hint">节假日已计入上方状态。模拟盘任何时间都能下单，行权价 = 下单时的最新价'
+    html += '<p class="muted hint">节假日已计入上方状态。模拟盘休市时也能下单（按最近收盘价）' + (m.id === "US" ? "；但美股在交易时段（含夜盘）如果这只股票暂时没有新报价，会先暂停下单" : "") + '。行权价 = 下单时的最新价'
       + (m.id === "HK" ? "（港股免费行情大约晚 15 分钟）" : "（页面打开时约每 4 秒更新）") + "。</p>";
     html += renderMovers(hotList(m.id, 40), 3, m.title + "涨跌榜");
     html += renderMarketList(m);
@@ -1345,7 +1345,7 @@
       bill.innerHTML = '<div class="bill-title">' + esc(u.name) + " · " + draft.tenor + "天" + sideLabel(draft.side) + "</div>"
         + '<div class="row"><span>名义本金</span><b id="bill-notional">' + coins(p.notionalCents) + "</b></div>"
         + '<p class="err">' + esc(p.error) + "</p>"
-        + '<p class="muted hint">金额远超可用额度，费用明细先不显示，调小后再看。</p>'
+        + '<p class="muted hint">金额超出可用额度，费用明细先不显示，调小后再看。</p>'
         + (overBalance ? '<p class="ex-hint">太空币不够？你有 ' + esc(fmtU(state.usdt_micros || 0)) + ' 模拟 USDT，可以先换成太空币。<button type="button" class="ghost" data-action="goto-exchange">去兑换</button></p>' : "");
       button.disabled = true;
       button.textContent = sessionPending ? "正在登录…" : "支付";
@@ -1494,7 +1494,7 @@
   function renderGuide() {
     return '<div class="pagebar"><h1>玩法说明</h1></div>'
       + '<section class="panel guide">'
-      + "<h3>买的是什么</h3><p>平值欧式期权：行权价 = 下单时的最新价。只做 15 天和 30 天，到期按收盘价现金结算。系统是唯一对手方，不对冲。</p>"
+      + "<h3>买的是什么</h3><p>平值欧式期权：行权价 = 下单时的最新价。只做 15 天和 30 天，到期按收盘价现金结算；到期前也可以在持仓里提前平仓（按当前价值卖回给系统）。系统是唯一对手方，不对冲。</p>"
       + "<h3>价格怎么算</h3><p class=\"formula\">权利金比例 = 0.4 × 波动率 × √(天数/365) × 1.08</p>"
       + "<p>波动率是年化波动率，按每只股票近 60 个交易日的每日涨跌自动算，每个交易日收盘后更新（最低 15%，最高 150%）。1.08 是 8% 保证金。看涨和看跌价格相同。</p>"
       + "<h3>能买哪些股票</h3><p>A股：近20个交易日平均每天成交 1 亿元以上，不含 ST、上市不满半年和停牌的股票；港股、美股：近20日平均每天成交 1 亿港元 / 1 亿美元以上，各取成交最活跃的 300 只；另加沪深300、恒生指数、纳斯达克100、标普500 等指数基金。名单每个交易日收盘后自动更新；掉出名单的股票不能再新开仓，已有持仓照常到期结算。</p>"
@@ -2316,8 +2316,8 @@
   function authErrText(msg, fallback) {
     var m = String(msg || "");
     if (/rate limit|too many|seconds/i.test(m)) return "登录邮件发得太频繁，请过一会儿再试（免费邮箱每小时只能发两封）。不登录也可以先试用。";
-    if (/expired|invalid|not found/i.test(m)) return "登录链接或验证码已失效，请重新发送一封登录邮件";
     if (/email/i.test(m) && /valid|format/i.test(m)) return "邮箱格式不对，请检查后再试";
+    if (/expired|invalid|not found/i.test(m)) return "登录链接或验证码已失效，请重新发送一封登录邮件";
     return m && !/^[\x00-\x7F]+$/.test(m) ? m : (fallback || "发送失败") + (m ? "（" + m + "）" : "");
   }
 
