@@ -556,7 +556,16 @@
     });
   }
 
+  // A quote older than this is not "实时" even while the market is open (US overnight, feed gaps).
+  var QUOTE_STALE_MS = 20 * 60000;
+  function quoteStale(u) {
+    if (!u || !u.price_time) return false;
+    var t = Date.parse(u.price_time);
+    return Number.isFinite(t) && Date.now() - t > QUOTE_STALE_MS;
+  }
+
   function liveBadge(u, marketId) {
+    if (u && u.live && marketOpenFor(u, marketId) && quoteStale(u)) return '<span class="live-badge closed">最新价</span>';
     if (!marketOpenFor(u, marketId)) {
       return '<span class="live-badge closed">' + esc(closePriceLabel(u || (marketId && market && market.underlyings ? market.underlyings.filter(function (x) { return x.market === marketId; })[0] : null))) + "</span>";
     }
@@ -574,6 +583,9 @@
       return '<span class="live-badge closed">' + esc(closePriceLabel(u)) + "</span>";
     }
     var badge = liveBadge(u);
+    if (u.price_kind === "live" && u.price_time && quoteStale(u)) {
+      return badge + " 报价时间 " + formatBjClock(u.price_time) + " 北京时间";
+    }
     if (u.price_kind === "live" && u.price_time) {
       var label = u.live_delayed ? "延时价" : "实时价";
       return badge + " " + label + " " + formatBjClock(u.price_time, true) + " 北京时间";
@@ -592,6 +604,7 @@
     var live = list.filter(function (u) { return u.price_kind === "live" && u.price_time; });
     if (live.length) {
       var latest = live.map(function (u) { return u.price_time; }).sort().pop();
+      if (quoteStale({ price_time: latest })) return '<span class="live-badge closed">最新价</span> ' + formatBjClock(latest) + " 北京时间";
       var delayed = live.some(function (u) { return u.live_delayed; }) || id === "HK";
       var badge = delayed ? '<span class="live-badge delayed">延时</span>' : '<span class="live-badge">实时</span>';
       return badge + " " + formatBjClock(latest, true) + " 北京时间";
@@ -925,7 +938,8 @@
     html += '<section class="card order-stock" data-symbol="' + esc(u.symbol) + '"><div class="card-head"><div><div class="name">' + esc(u.name) + '</div><div class="symbol">'
       + esc(u.symbol) + " · " + esc(marketMeta(u.market).title) + "</div></div>"
       + '<div class="px"><div class="price">' + price(u.price) + "</div>" + changeBadge(u) + "</div></div>"
-      + '<p class="muted hint">行权价 = 最新价 <span class="strike-px">' + esc(T.formatPriceCoins(u.price)) + '</span>（平值）· <span class="live-stamp">' + priceStamp(u) + "</span> · 波动率 " + formatSigma(u.sigma) + " " + esc(u.sigma_label || "") + "</p></section>";
+      + '<p class="muted hint">行权价 = 最新价 <span class="strike-px">' + esc(T.formatPriceCoins(u.price)) + '</span>（平值）· <span class="live-stamp">' + priceStamp(u) + "</span> · 波动率 " + formatSigma(u.sigma) + " " + esc(u.sigma_label || "") + "</p>"
+      + '<div class="intra" id="intra" data-market="' + esc(u.market) + '"></div></section>';
     html += '<div class="step">① 选期权</div><div class="optgrid order-grid">';
     [15, 30].forEach(function (days) {
       ["call", "put"].forEach(function (side) {
@@ -1719,6 +1733,13 @@
     new ResizeObserver(measureHead).observe(document.getElementById("app-head"));
   }
 
+  function mountIntraday() {
+    var el = document.getElementById("intra");
+    var u = underlyingBySymbol(draft.symbol);
+    if (!el || !u || !window.TKB_INTRA) return;
+    TKB_INTRA.mount(el, { symbol: u.symbol, market: u.market, isOpen: function () { return marketOpenNow(u.market); } });
+  }
+
   function render() {
     renderHeader();
     measureHead();
@@ -1731,7 +1752,7 @@
     }
     main.innerHTML = renderView();
     main.classList.toggle("has-dock", route.view === "order");
-    if (route.view === "order") fillBill();
+    if (route.view === "order") { fillBill(); mountIntraday(); } else if (window.TKB_INTRA) TKB_INTRA.stop();
     if (route.view === "home") startBanner();
     else clearInterval(bannerTimer);
   }
