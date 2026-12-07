@@ -267,7 +267,34 @@
     return request("/supply");
   }
 
+  /** Public TK market: base price, market price, reserve, outstanding, 24h history. */
+  function tkMarket(hours) {
+    if (supabaseOn()) {
+      var token = getToken();
+      return fetch(supabaseUrl() + "/rest/v1/rpc/tk_market", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", apikey: supabaseAnonKey(), Authorization: "Bearer " + (token || supabaseAnonKey()) },
+        body: JSON.stringify({ p_hours: hours || 24 }),
+        cache: "no-store",
+      }).then(function (res) {
+        return res.json().then(function (json) {
+          if (typeof json === "string") { try { json = JSON.parse(json); } catch (e) { json = null; } }
+          return { status: res.status, json: json };
+        }, function () { return { status: res.status, json: null }; });
+      });
+    }
+    return request("/market");
+  }
+
+  /** USDT <-> TK. body: { side, usdt_micros | tk_cents, expected_price, request_id } */
+  function exchange(body) {
+    if (supabaseOn()) return request("/exchange", { method: "POST", fn: "exchange", body: body });
+    return request("/exchange", { method: "POST", body: body });
+  }
+
   root.TKB_API = {
+    tkMarket: tkMarket,
+    exchange: exchange,
     enabled: enabled,
     supabaseOn: supabaseOn,
     apiBase: apiBase,
