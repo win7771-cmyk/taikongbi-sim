@@ -585,7 +585,14 @@
     return Number.isFinite(t) && Date.now() - t > QUOTE_STALE_MS;
   }
 
+  var SESSION_NAME = { overnight: "夜盘", pre: "盘前", post: "盘后" };
+
+  function sessionName(u) {
+    return u && u.price_session && SESSION_NAME[u.price_session] ? SESSION_NAME[u.price_session] : "";
+  }
+
   function liveBadge(u, marketId) {
+    if (u && u.live && sessionName(u) && marketOpenFor(u, marketId)) return '<span class="live-badge night">' + sessionName(u) + "</span>";
     if (u && u.live && marketOpenFor(u, marketId) && quoteStale(u)) return '<span class="live-badge closed">最新价</span>';
     if (!marketOpenFor(u, marketId)) {
       return '<span class="live-badge closed">' + esc(closePriceLabel(u || (marketId && market && market.underlyings ? market.underlyings.filter(function (x) { return x.market === marketId; })[0] : null))) + "</span>";
@@ -604,6 +611,9 @@
       return '<span class="live-badge closed">' + esc(closePriceLabel(u)) + "</span>";
     }
     var badge = liveBadge(u);
+    if (u.price_kind === "live" && u.price_time && sessionName(u)) {
+      return badge + " " + sessionName(u) + "价 " + formatBjClock(u.price_time, true) + " 北京时间";
+    }
     if (u.price_kind === "live" && u.price_time && quoteStale(u)) {
       return badge + " 报价时间 " + formatBjClock(u.price_time) + " 北京时间";
     }
@@ -625,6 +635,8 @@
     var live = list.filter(function (u) { return u.price_kind === "live" && u.price_time; });
     if (live.length) {
       var latest = live.map(function (u) { return u.price_time; }).sort().pop();
+      var nightRow = live.filter(function (u) { return sessionName(u); })[0];
+      if (nightRow && !quoteStale({ price_time: latest })) return '<span class="live-badge night">' + sessionName(nightRow) + "价</span> " + formatBjClock(latest, true) + " 北京时间";
       if (quoteStale({ price_time: latest })) return '<span class="live-badge closed">最新价</span> ' + formatBjClock(latest) + " 北京时间";
       var delayed = live.some(function (u) { return u.live_delayed; }) || id === "HK";
       var badge = delayed ? '<span class="live-badge delayed">延时</span>' : '<span class="live-badge">实时</span>';
@@ -927,12 +939,23 @@
   }
 
   // ---------- order ----------
+  var US_FRESH_MS = 45 * 60000;
+  /** US stocks need a trade within 45 minutes while the market counts as open (regular hours or the 23/5 night session). */
+  function usQuoteFresh(u) {
+    if (!u || u.price_kind !== "live" || !u.price_time) return false;
+    var t = new Date(u.price_time).getTime();
+    return Number.isFinite(t) && Date.now() - t <= US_FRESH_MS;
+  }
+
   function orderPreview() {
     var u = underlyingBySymbol(draft.symbol);
     var cents = parseNotional(draft.notional);
     if (!u) return { error: "找不到这只股票" };
     if (u.active === false) return { error: "这只股票已不在可交易名单里，暂不能新开仓（已有持仓照常到期结算）", underlying: u };
     if (!(u.price > 0) || !(u.sigma > 0)) return { error: "这只股票暂时没有价格或波动率", underlying: u };
+    if (u.market === "US" && marketOpenFor(u) && !usQuoteFresh(u)) {
+      return { error: "美股夜盘暂无这只股票的新报价，暂不能下单。" + (u.price_time && u.price_kind === "live" ? "最近成交在 " + formatBjClock(u.price_time) + " 北京时间。" : "稍后再试。"), underlying: u };
+    }
     if (cents == null) return { error: "请输入名义本金（太空币）", underlying: u };
     if (cents < T.MIN_NOTIONAL_CENTS) return { error: "名义本金至少 100 太空币", underlying: u };
     var q = T.quoteCents(u.sigma, Number(draft.tenor), cents);
@@ -2130,6 +2153,7 @@
       var same = !pricesDiffer(u.price, t.price)
         && (!t.prev || !pricesDiffer(u.prev_close, t.prev))
         && u.price_time === t.time
+        && (u.price_session || null) === (t.session || null)
         && !!u.live;
       if (same) return;
       u.price = t.price;
@@ -2138,6 +2162,7 @@
       u.price_kind = "live";
       u.live = true;
       u.live_delayed = !!t.delayed;
+      u.price_session = t.session && t.session !== "regular" ? t.session : null;
       changed = true;
     });
     return changed;

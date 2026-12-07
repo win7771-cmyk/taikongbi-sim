@@ -1,6 +1,7 @@
 import { CORS, json } from "../_shared/cors.js";
 import { env, rpc, userFromJwt, isServiceRole, serviceConfig } from "../_shared/supabase.js";
 import { loadMarket, tencentCode, parseTencentPayload } from "../_shared/formula.js";
+import { fetchUsExtended, newerTick } from "../_shared/overnight.js";
 import { DEFAULT_LIMITS, buildIndex, shortlistFor, finalizeFor, closeDecision } from "../_shared/bots.js";
 
 const DEFAULT_MARKET = "https://win7771-cmyk.github.io/taikongbi-sim/data/market.json";
@@ -68,6 +69,17 @@ async function fetchQuotes(rows, fetchImpl, deadline) {
   }
   for (let i = 0; i < chunks.length; i += 4) {
     await Promise.all(chunks.slice(i, i + 4).map(one));
+  }
+  // US overnight / pre / post-market: Tencent has no new trades, so use the newer extended-hours tick.
+  const us = rows.filter((u) => u && u.market === "US").map((u) => u.symbol);
+  if (us.length && !(deadline && Date.now() > deadline)) {
+    try {
+      const ext = await fetchUsExtended(us, { fetchImpl: fetchFn, nasdaqMax: 6 });
+      us.forEach((sym) => {
+        const pick = newerTick(out[sym], ext[String(sym).toUpperCase()]);
+        if (pick) out[sym] = pick;
+      });
+    } catch { /* keep Tencent */ }
   }
   return out;
 }

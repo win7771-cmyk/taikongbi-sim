@@ -224,3 +224,131 @@ test("refresh_board Edge handler upserts server prices and ignores a missing sym
   const denied = await handleRefreshBoard(new Request("https://example.com/refresh_board", { method: "POST" }), { fetchImpl, ticks: {} });
   assert.equal(denied.status, 401);
 });
+
+// ---------- US overnight (23/5) quotes ----------
+const fs = require("fs");
+const OVERNIGHT_JS = pathToFileURL(path.join(__dirname, "..", "supabase", "functions", "_shared", "overnight.js")).href;
+
+test("overnight: Sina gb_ and Nasdaq payloads parse to extended-hours ticks with ET sessions", async () => {
+  const O = await import(OVERNIGHT_JS);
+  const sina = O.parseSinaGb(fs.readFileSync(path.join(__dirname, "sina-gb-sample.txt"), "utf8"));
+  assert.ok(sina.AAPL && sina.NVDA, Object.keys(sina).join());
+  assert.equal(sina.ZZZZ, undefined);
+  assert.equal(sina.AAPL.session, "overnight");
+  assert.equal(sina.AAPL.prev, 345.87, "prev is the last regular close");
+  assert.equal(sina.AAPL.time, "2026-12-07T07:07:00.000Z", "02:07 AM EST = 07:07 UTC");
+  assert.ok(sina.AAPL.price > 300 && sina.AAPL.price < 400);
+  const nas = O.parseNasdaqInfo(JSON.parse(fs.readFileSync(path.join(__dirname, "nasdaq-info-sample.json"), "utf8")));
+  assert.ok(nas && nas.price > 0 && nas.session === "overnight");
+  assert.equal(nas.prev > 0, true);
+  // closed / non-realtime payloads are not extended ticks
+  assert.equal(O.parseNasdaqInfo({ data: { primaryData: { isRealTime: false, lastSalePrice: "$1", lastTradeTimestamp: "Closed at Dec 4, 2026 4:00 PM ET" } } }), null);
+  // session boundaries (winter): 20:00 ET overnight starts, 04:00 pre, 09:30 regular, 16:00 post
+  assert.equal(O.usSessionOf(new Date("2026-12-07T01:00:00Z")), "overnight"); // 20:00 ET: overnight starts
+  assert.equal(O.usSessionOf(new Date("2026-12-07T00:59:00Z")), "post");
+  assert.equal(O.usSessionOf(new Date("2026-12-07T07:00:00Z")), "overnight"); // 02:00 ET
+  assert.equal(O.usSessionOf(new Date("2026-12-07T09:30:00Z")), "pre");       // 04:30 ET
+  assert.equal(O.usSessionOf(new Date("2026-12-07T15:00:00Z")), "regular");   // 10:00 ET
+  assert.equal(O.usSessionOf(new Date("2026-12-07T22:00:00Z")), "post");      // 17:00 ET
+  // newerTick: extended wins only when at least a minute newer
+  const base = { price: 100, time: "2026-12-04T21:00:00.000Z" };
+  assert.equal(O.newerTick(base, { price: 99, time: "2026-12-07T07:00:00.000Z", session: "overnight" }).price, 99);
+  assert.equal(O.newerTick(base, { price: 99, time: "2026-12-04T21:00:30.000Z" }).price, 100);
+  assert.equal(O.newerTick(null, { price: 99, time: "2026-12-07T07:00:00.000Z" }).price, 99);
+});
+
+test("overnight: livePrice uses the overnight tick for US only when asked, never for settlement", async () => {
+  const F = await import(pathToFileURL(path.join(__dirname, "..", "supabase", "functions", "_shared", "formula.js")).href);
+  const sina = fs.readFileSync(path.join(__dirname, "sina-gb-sample.txt"), "utf8");
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(String(url));
+    if (String(url).includes("qt.gtimg.cn")) {
+      const body = 'v_usAAPL="200~苹果~AAPL.OQ~345.87~346.85~349.76~34402411~0~0~344.75~40~0~0~0~0~0~0~0~0~345.00~200~0~0~0~0~0~0~0~0~~2026-12-04 16:00:01~-0.98~-0.28";';
+      return new Response(new TextEncoder().encode(body), { status: 200 });
+    }
+    if (String(url).includes("hq.sinajs.cn")) return new Response(new TextEncoder().encode(sina), { status: 200 });
+    throw new Error("unexpected " + url);
+  };
+  const regular = await F.livePrice({ symbol: "AAPL", market: "US" }, fetchImpl);
+  assert.equal(regular.price, 345.87);
+  assert.ok(!calls.some((c) => c.includes("sinajs")), "settlement path never touches the overnight feeds");
+  const night = await F.livePrice({ symbol: "AAPL", market: "US" }, fetchImpl, { extended: true });
+  assert.equal(night.session, "overnight");
+  assert.equal(night.time, "2026-12-07T07:07:00.000Z");
+  assert.equal(night.prev, 345.87);
+  const cn = await F.livePrice({ symbol: "AAPL", market: "US" }, async (u) => {
+    if (String(u).includes("gtimg")) return new Response("", { status: 500 });
+    return fetchImpl(u);
+  }, { extended: true });
+  assert.equal(cn.session, "overnight", "Tencent down: the overnight tick still works");
+});
+
+test("overnight: place_order refuses a US price older than 45 minutes, accepts a fresh overnight tick", async () => {
+  const { handlePlaceOrder } = await loadHandler();
+  const sina = fs.readFileSync(path.join(__dirname, "sina-gb-sample.txt"), "utf8");
+  const universe = { AAPL: { symbol: "AAPL", name: "苹果", market: "US", sigma: 0.3, sigma_source: "rv", active: true } };
+  const mk = () => new Request("https://example.com/place_order", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + tokenFor({ sub: "00000000-0000-4000-8000-000000000001", role: "authenticated" }) },
+    body: JSON.stringify({ symbol: "AAPL", side: "call", tenor: 15, notional_cents: 10000 * 100 }),
+  });
+  const stale = async (url) => {
+    if (String(url).includes("gtimg")) return new Response(new TextEncoder().encode('v_usAAPL="200~苹果~AAPL.OQ~345.87~346.85~349.76~1~0~0~1~1~0~0~0~0~0~0~0~0~1~1~0~0~0~0~0~0~0~0~~2026-12-04 16:00:01~-0.98~-0.28";'), { status: 200 });
+    return new Response("", { status: 403 });
+  };
+  const rpcCalls = [];
+  const res = await handlePlaceOrder(mk(), { universe, fetchImpl: stale, rpc: async (n) => { rpcCalls.push(n); return {}; } });
+  assert.equal(res.status, 503);
+  const body = await res.json();
+  assert.equal(body.code, "NO_FRESH_QUOTE");
+  assert.match(body.error, /夜盘暂无新报价/);
+  assert.ok(!rpcCalls.includes("place_order"));
+});
+
+test("us_quotes relay: validates symbols, relays overnight ticks, caches", async () => {
+  const { handleUsQuotes } = await import(pathToFileURL(path.join(__dirname, "..", "supabase", "functions", "us_quotes", "index.js")).href);
+  const sina = fs.readFileSync(path.join(__dirname, "sina-gb-sample.txt"), "utf8");
+  let hits = 0;
+  const fetchImpl = async (url) => {
+    if (String(url).includes("hq.sinajs.cn")) { hits++; return new Response(new TextEncoder().encode(sina), { status: 200 }); }
+    return new Response("{}", { status: 404 });
+  };
+  const bad = await handleUsQuotes(new Request("https://x.test/us_quotes?symbols=;drop"), { fetchImpl });
+  assert.equal(bad.status, 400);
+  const ok = await handleUsQuotes(new Request("https://x.test/us_quotes?symbols=AAPL,nvda,ZZZZ"), { fetchImpl });
+  const json = await ok.json();
+  assert.equal(json.ok, true);
+  assert.equal(json.quotes.AAPL.session, "overnight");
+  assert.ok(json.quotes.NVDA);
+  assert.equal(json.quotes.ZZZZ, undefined);
+  const again = await handleUsQuotes(new Request("https://x.test/us_quotes?symbols=AAPL"), { fetchImpl });
+  assert.equal((await again.json()).quotes.AAPL.price > 0, true);
+  assert.equal(hits, 1, "second call is served from the 8 s cache");
+});
+
+test("refresh_board stores the overnight price for US symbols", async () => {
+  const { handleRefreshBoard } = await import(pathToFileURL(path.join(__dirname, "..", "supabase", "functions", "refresh_board", "index.js")).href);
+  process.env.SUPABASE_URL = process.env.SUPABASE_URL || "https://example.supabase.co";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || "test-key";
+  const sina = fs.readFileSync(path.join(__dirname, "sina-gb-sample.txt"), "utf8");
+  const quotes = [];
+  const fetchImpl = async (url, init) => {
+    const u = String(url);
+    if (u.includes("/rpc/leaderboard_symbols")) return new Response(JSON.stringify([{ symbol: "AAPL", market: "US" }]), { status: 200 });
+    if (u.includes("/rpc/upsert_mark_quotes")) {
+      const body = JSON.parse(init.body);
+      quotes.push(...body.p_quotes);
+      return new Response(JSON.stringify({ ok: true, upserted: body.p_quotes.length }), { status: 200 });
+    }
+    if (u.includes("gtimg")) return new Response(new TextEncoder().encode('v_usAAPL="200~苹果~AAPL.OQ~345.87~346.85~349.76~1~0~0~1~1~0~0~0~0~0~0~0~0~1~1~0~0~0~0~0~0~0~0~~2026-12-04 16:00:01~-0.98~-0.28";'), { status: 200 });
+    if (u.includes("sinajs")) return new Response(new TextEncoder().encode(sina), { status: 200 });
+    throw new Error("unexpected " + u);
+  };
+  const req = new Request("https://x.test/refresh_board", { method: "POST", headers: { Authorization: "Bearer " + tokenFor({ role: "service_role" }) } });
+  const res = await handleRefreshBoard(req, { fetchImpl });
+  assert.equal(res.status, 200);
+  assert.equal(quotes.length, 1);
+  assert.match(quotes[0].source, /overnight/);
+  assert.equal(quotes[0].tick_time, "2026-12-07T07:07:00.000Z");
+});

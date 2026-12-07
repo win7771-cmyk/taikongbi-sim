@@ -747,6 +747,10 @@ main.has-dock { padding-bottom: calc(var(--nav-pad) + 110px); }
   background: rgba(154, 175, 186, 0.18);
   color: var(--paper);
 }
+.live-badge.night {
+  background: linear-gradient(180deg, #b9c6ff, #8b9cf0);
+  color: #0b1230;
+}
 
 .loading-panel {
   min-height: 30vh;

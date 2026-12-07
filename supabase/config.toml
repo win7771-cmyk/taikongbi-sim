@@ -26,3 +26,6 @@ verify_jwt = true
 
 [functions.refresh_board]
 verify_jwt = false
+
+[functions.us_quotes]
+verify_jwt = true

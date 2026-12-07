@@ -41,7 +41,7 @@ export async function handleClosePosition(req, opts) {
     if (options.priceBySymbol && options.priceBySymbol[pos.symbol] > 0) {
       tick = { price: options.priceBySymbol[pos.symbol], prev: null, time: new Date().toISOString(), delayed: false, source: "test" };
     } else {
-      tick = await livePrice({ symbol: pos.symbol, market: pos.market }, options.fetchImpl);
+      tick = await livePrice({ symbol: pos.symbol, market: pos.market }, options.fetchImpl, { extended: true });
     }
     if (!tick || !(tick.price > 0)) return json(503, { ok: false, error: "现在取不到实时价，暂不能平仓" });
     const close = {
