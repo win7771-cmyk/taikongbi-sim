@@ -163,21 +163,11 @@ export async function handleRunBots(req, opts) {
   )));
   const maxPlace = Math.max(0, Number(body.max_place != null ? body.max_place : (meta.max_place_per_tick || 40)));
 
-  const runtime = await loadRuntime({ as_of: body.as_of, offset, limit }, options);
-  const bots = (runtime && runtime.bots) || [];
-
-  const limits = Object.assign({}, DEFAULT_LIMITS, (runtime && runtime.limits) || meta.limits || {});
-  const placed = [];
-  const skipped = [];
-  const plannedOut = [];
-  const closes = [];
-  let stoppedForTime = false;
-
-  // ---- data: the whole tradable universe (not just the hot stocks) and every open bot position ----
-  let rows = [];
-  if (options.universe) rows = options.universe;
-  else if (options.market) rows = marketRows(options.market);
-  else {
+  const tLoad = Date.now();
+  async function loadUniverse() {
+    let rows = [];
+    if (options.universe) return options.universe;
+    if (options.market) return marketRows(options.market);
     try {
       const u = await callRpc("bot_universe", {}, options);
       rows = Array.isArray(u) ? u : [];
@@ -185,19 +175,32 @@ export async function handleRunBots(req, opts) {
     if (!rows.length) {
       try { rows = marketRows(await loadMarket(env("MARKET_JSON_URL", DEFAULT_MARKET), options.fetchImpl)); } catch (err) { rows = []; }
     }
+    return rows;
   }
+  async function loadPositions() {
+    if (Array.isArray(options.positions)) return options.positions;
+    if (body.close === false) return [];
+    try {
+      const ps = await callRpc("bot_open_positions", {}, options);
+      return Array.isArray(ps) ? ps : [];
+    } catch (err) { return []; }
+  }
+  const [runtime, rows, positions] = await Promise.all([
+    loadRuntime({ as_of: body.as_of, offset, limit }, options),
+    loadUniverse(),
+    loadPositions(),
+  ]);
+  const loadMs = Date.now() - tLoad;
+  const bots = (runtime && runtime.bots) || [];
+  const limits = Object.assign({}, DEFAULT_LIMITS, (runtime && runtime.limits) || meta.limits || {});
+  const placed = [];
+  const skipped = [];
+  const plannedOut = [];
+  const closes = [];
+  let stoppedForTime = false;
   const index = buildIndex(rows);
   if (!index.rows.length) {
     return json(200, { ok: true, skipped: "no_universe", as_of: meta.as_of, ms: Date.now() - started });
-  }
-
-  let positions = [];
-  if (Array.isArray(options.positions)) positions = options.positions;
-  else if (body.close !== false) {
-    try {
-      const ps = await callRpc("bot_open_positions", {}, options);
-      positions = Array.isArray(ps) ? ps : [];
-    } catch (err) { positions = []; }
   }
   const held = new Map();
   positions.forEach((p) => {
@@ -222,6 +225,7 @@ export async function handleRunBots(req, opts) {
     shorts.reduce((acc, sh) => acc.concat(sh.candidates), []),
     closable.map((p) => index.bySymbol.get(p.symbol) || { symbol: p.symbol, market: p.market }),
   ));
+  const tQuote = Date.now();
   const useSnapshot = !!((options.market || options.universe) && !options.fetchImpl && body.refresh_prices !== true);
   let rawQuotes = {};
   if (options.quotes) rawQuotes = options.quotes;
@@ -247,6 +251,7 @@ export async function handleRunBots(req, opts) {
   });
   wantClose.sort((x, y) => Math.abs(y.d.pnl_pct) - Math.abs(x.d.pnl_pct));
   const tClose = Date.now();
+  const quoteMs = tClose - tQuote;
   const closeGroups = new Map();
   wantClose.slice(0, maxCloses).forEach((c) => {
     if (!closeGroups.has(c.pos.bot_id)) closeGroups.set(c.pos.bot_id, []);
@@ -380,7 +385,7 @@ export async function handleRunBots(req, opts) {
     skipped: skipped.length,
     stopped_for_time: stoppedForTime,
     ms: Date.now() - started,
-    timing_ms: { setup: tClose - started, close: closeMs, place: placeMs },
+    timing_ms: { load: loadMs, quotes: quoteMs, close: closeMs, place: placeMs, total_setup: tClose - started },
     orders: placed,
     closes,
     plans: dryRun ? plannedOut : undefined,
