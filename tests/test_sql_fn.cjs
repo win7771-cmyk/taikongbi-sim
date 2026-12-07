@@ -365,3 +365,35 @@ test("leaderboard ranks by mark-to-market equity, not escrowed premium", async (
   const acct = (await db.query("SELECT balance_cents, escrow_cents FROM app.accounts WHERE user_id = $1", [trader.profile.id])).rows[0];
   assert.equal(Number(acct.balance_cents) + Number(acct.escrow_cents) + Number(pos.fee_cents), 100000000);
 });
+
+test("SQL bot_universe gives history returns and bot_open_positions lists only bot positions", async () => {
+  const db = await freshDb();
+  await db.query("SELECT app.ensure_bots()");
+  const today = (await db.query("SELECT app.today_beijing()::text AS d")).rows[0].d;
+  await db.query(
+    "INSERT INTO app.universe (symbol, market, name, close, prev_close, sigma, active, rank) VALUES ('TST1','US','测试一',121,120,0.4,true,1), ('OFF1','US','停用',10,10,0.4,false,2) ON CONFLICT (symbol) DO UPDATE SET close = EXCLUDED.close, prev_close = EXCLUDED.prev_close, sigma = EXCLUDED.sigma, active = EXCLUDED.active"
+  );
+  for (let i = 0; i < 25; i++) {
+    await db.query(
+      "INSERT INTO app.universe_daily (symbol, d, market, close) VALUES ('TST1', ($1::date - $2::int), 'US', $3) ON CONFLICT DO NOTHING",
+      [today, i, 121 - i]
+    );
+  }
+  const uni = ledger.asObj((await db.query("SELECT app.bot_universe() AS r")).rows[0].r);
+  const t = uni.find((u) => u.symbol === "TST1");
+  assert.ok(t, "active stock listed");
+  assert.ok(!uni.some((u) => u.symbol === "OFF1"), "inactive stock hidden");
+  assert.ok(Math.abs(Number(t.r5) - (121 / 116 - 1)) < 1e-4);
+  assert.ok(Math.abs(Number(t.r20) - (121 / 101 - 1)) < 1e-4);
+
+  const botUser = (await db.query("SELECT app.bot_user_id('bot01') AS u")).rows[0].u;
+  const human = await ledger.ensureUser(db, { email: "human-pos@example.com" });
+  const ex = { symbol: "TST1", name: "测试一", market: "US", sigma: 0.4, price: 121, strike: 121 };
+  await placeTestOrder(db, botUser, ex);
+  await placeTestOrder(db, human.profile.id, ex);
+  const open = ledger.asObj((await db.query("SELECT app.bot_open_positions() AS r")).rows[0].r);
+  assert.equal(open.length, 1);
+  assert.equal(open[0].bot_id, "bot01");
+  assert.ok(open[0].style && open[0].premium_cents > 0 && open[0].user_id === botUser);
+  assert.equal(!!(await db.query("SELECT app.supply_identity_ok() AS ok")).rows[0].ok, true);
+});
