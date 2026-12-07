@@ -3,6 +3,7 @@ import { env, rpc, userFromJwt, isServiceRole } from "../_shared/supabase.js";
 import { buildQuote, findUnderlying, livePrice, loadMarket, pricesDiffer } from "../_shared/formula.js";
 import { universeUnderlying } from "../_shared/universe.js";
 
+const US_MAX_TICK_AGE_MIN = 45;
 const DEFAULT_MARKET = "https://win7771-cmyk.github.io/taikongbi-sim/data/market.json";
 
 async function resolveMarketAndTick(symbol, opts) {
@@ -27,9 +28,15 @@ async function resolveMarketAndTick(symbol, opts) {
   if (opts.priceBySymbol && opts.priceBySymbol[symbol] > 0) {
     tick = { price: opts.priceBySymbol[symbol], prev: underlying.prev_close || null, time: null, delayed: false, source: "test" };
   } else {
-    tick = await livePrice(underlying, opts.fetchImpl);
+    tick = await livePrice(underlying, opts.fetchImpl, { extended: true });
   }
   if (!tick || !(tick.price > 0)) throw Object.assign(new Error("现在取不到实时价，暂不能下单"), { status: 503 });
+  if (underlying.market === "US" && tick.time && !(opts.priceBySymbol && opts.priceBySymbol[symbol] > 0) && !opts.previewOnly) {
+    const ageMin = (Date.now() - Date.parse(tick.time)) / 60000;
+    if (ageMin > US_MAX_TICK_AGE_MIN) {
+      throw Object.assign(new Error("美股夜盘暂无新报价（这只股票最近一笔成交在 " + Math.round(ageMin) + " 分钟前），暂不能下单"), { status: 503, code: "NO_FRESH_QUOTE" });
+    }
+  }
   return { file, underlying, tick };
 }
 
@@ -53,7 +60,7 @@ export async function handlePlaceOrder(req, opts) {
   const previewOnly = body.preview === true || body.quote_only === true;
 
   try {
-    const resolved = await resolveMarketAndTick(body.symbol, options);
+    const resolved = await resolveMarketAndTick(body.symbol, Object.assign({}, options, { previewOnly }));
     const previewed = buildQuote(resolved.underlying, resolved.tick, side, tenor, notional);
     if (body.expected_price != null && pricesDiffer(Number(body.expected_price), previewed.price)) {
       return json(409, {
@@ -93,6 +100,7 @@ export async function handlePlaceOrder(req, opts) {
   } catch (err) {
     const status = err.status || 400;
     const bodyOut = { ok: false, error: err.message || "下单失败" };
+    if (err.code === "NO_FRESH_QUOTE") bodyOut.code = "NO_FRESH_QUOTE";
     if (String(err.message || "").includes("价格已更新")) {
       bodyOut.code = "PRICE_CHANGED";
       return json(409, bodyOut);
