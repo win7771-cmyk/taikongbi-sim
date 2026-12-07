@@ -24,6 +24,14 @@ test("shared Edge formula matches site/js/pricing.js and parses a Tencent payloa
   assert.equal(mod.tencentCode("0700.HK", "HK"), "hk00700");
   assert.equal(mod.tencentCode("AAPL", "US"), "usAAPL");
   const ticks = mod.parseTencentPayload('v_sh600519="1~茅台~600519~1500.00~1490.00~~~~~~~~~~~~~~~~~~~~~~~~~20261205150000";');
+  const multi = mod.parseTencentPayload(
+    'v_hk00005="100~汇丰~00005~127.50~129.20~~~~~~~~~~~~~~~~~~~~~~~~~20261207140000";\n' +
+    'v_sz000858="1~五粮液~000858~120.00~119.00~~~~~~~~~~~~~~~~~~~~~~~~~20261207140000";\n' +
+    'v_usMETA="200~META~META~625.70~620.00~~~~~~~~~~~~~~~~~~~~~~~~~20261207140000";\n'
+  );
+  assert.equal(Object.keys(multi).sort().join(","), "hk00005,sz000858,usMETA");
+  assert.equal(multi.sz000858.price, 120);
+  assert.equal(multi.usMETA.price, 625.7);
   assert.equal(ticks.sh600519.price, 1500);
   assert.equal(ticks.sh600519.prev, 1490);
 });
