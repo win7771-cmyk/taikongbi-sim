@@ -105,7 +105,7 @@ export function parseTencentPayload(text) {
   String(text || "").split(";").forEach((chunk) => {
     const eq = chunk.indexOf("=");
     if (eq < 0) return;
-    const code = chunk.slice(0, eq).replace(/^v_/, "").trim();
+    const code = chunk.slice(0, eq).trim().replace(/^v_/, "");
     const body = chunk.slice(eq + 1).replace(/^"/, "").replace(/";?$/, "");
     const fields = body.split("~");
     if (fields.length < 5) return;
