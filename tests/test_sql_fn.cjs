@@ -299,3 +299,21 @@ test("SQL close_position below premium burns the shortfall; expiry settle tags c
   const s = ledger.asObj((await db.query("SELECT app.settle_position($1, $2::jsonb) AS r", [p2.id, JSON.stringify({ price: 101, settle_date: "2026-12-22" })])).rows[0].r);
   assert.equal(s.position.close_type, "expiry");
 });
+
+test("http_post_service and cron wrappers do not raise when pg_net is missing", async () => {
+  const db = await freshDb();
+  const def = (await db.query("SELECT pg_get_functiondef('app.http_post_service(text)'::regprocedure) AS d")).rows[0].d;
+  assert.equal(/url := text/.test(def), false);
+  assert.equal(/to_regprocedure\('net\.http_post\(url/.test(def), false);
+  const ids = [];
+  for (const q of [
+    "SELECT app.http_post_service('bots_run_url') AS r",
+    "SELECT app.invoke_run_bots() AS r",
+    "SELECT app.invoke_keep_alive() AS r",
+    "SELECT app.invoke_settle() AS r",
+  ]) {
+    const { rows } = await db.query(q);
+    ids.push(rows[0].r);
+  }
+  assert.ok(ids.every((v) => v == null), "expected NULL without pg_net, got " + JSON.stringify(ids));
+});
