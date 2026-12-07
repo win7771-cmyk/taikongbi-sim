@@ -1003,3 +1003,10 @@ main { scroll-margin-top: var(--head-h); }
 .intra.failed .intra-msg { min-height: 30px; }
 @keyframes intra-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .intra-live i, .intra-dot.live, .intra.loading .intra-msg { animation: none; } }
+
+/* T-9: mark-to-market leaderboard */
+.board-stamp { color: var(--gold-2); font-weight: 700; }
+.board-rank-note { font-size: 12.5px; }
+.admin-table th.num,
+.admin-table td.num { text-align: right; white-space: nowrap; }
+.board-me p.muted { font-size: 12.5px; line-height: 1.45; }

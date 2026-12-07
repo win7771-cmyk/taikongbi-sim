@@ -15,6 +15,7 @@
   var session = null;
   var adminData = null;
   var boardData = null;
+  var boardMeta = null;
   var boardFilter = "all";
   var supplyTotals = null;
   var authStep = null;
@@ -286,6 +287,7 @@
       if (res.status === 200 && res.json) {
         var list = res.json.leaderboard;
         boardData = Array.isArray(list) ? list : [];
+        boardMeta = res.json.board_meta || null;
         if (res.json.totals) supplyTotals = res.json.totals;
       }
     }).catch(function () { /* keep last board */ });
@@ -325,6 +327,20 @@
     return found;
   }
 
+
+  function boardStamp(meta) {
+    if (!meta) return "按持仓当前价值排名";
+    var sec = Number(meta.quote_age_seconds);
+    var mode = meta.mark_mode === "live" ? "按实时市值" : "按收盘价";
+    if (!Number.isFinite(sec) || !meta.quote_as_of) {
+      return "按持仓当前价值排名（暂用最近收盘价）";
+    }
+    var mins = Math.max(0, Math.round(sec / 60));
+    if (mins <= 0) return mode + "，刚刚更新";
+    if (mins < 60) return mode + "，" + mins + " 分钟前更新";
+    return mode + "，" + Math.floor(mins / 60) + " 小时前更新";
+  }
+
   function renderBoard(opts) {
     if (!apiOn()) return "";
     var options = opts || {};
@@ -339,8 +355,10 @@
     if (supplyTotals && supplyTotals.issued_cents) {
       html += '<p class="muted board-rank-note">初始发行 ' + formatCoins(supplyTotals.issued_cents) + " 枚 · 累计增发 " + formatCoins(supplyTotals.minted_cents || 0) + " 枚 · 累计销毁 " + formatCoins(supplyTotals.burned_cents || 0) + " 枚 · 流通 " + formatCoins(supplyTotals.circulating_cents) + " 枚 · 系统库存 " + formatCoins(supplyTotals.treasury_cents) + " 枚 · 储备 " + Number(supplyTotals.reserve_usdt || 10000000).toLocaleString("zh-CN") + " USDT。</p>";
     }
+    html += '<p class="muted board-rank-note board-stamp">' + esc(boardStamp(boardMeta)) + "。</p>";
+    html += '<p class="muted board-rank-note">权益 = 可用余额 + 持仓当前价值。盈亏 = 权益 − 开户 100 万（已兑现 + 浮动）。刚买时当前价值通常低于权利金，会先看到浮亏；没交易过的是 0。</p>';
     if (tab === "all") {
-      html += '<p class="muted board-rank-note">真人和机器人排在同一张总榜上，按账户权益（可用余额 + 托管权利金）排序。下面的名次是总榜名次。</p>';
+      html += '<p class="muted board-rank-note">真人和机器人排在同一张总榜上。下面的名次是总榜名次。</p>';
     } else if (tab === "human") {
       html += '<p class="muted board-rank-note">只看真人选手。下面的名次是真人里的名次。</p>';
     } else {
@@ -363,6 +381,9 @@
       html += '<div class="k">你的名次</div>';
       html += '<div class="board-me-rank">总榜第 ' + esc(totalRank) + " 名</div>";
       if (groupRank) html += "<p>" + groupWord + "里第 " + esc(groupRank) + " 名 · 权益 " + formatCoins(mine.equity_cents) + "</p>";
+      html += '<p class="muted">盈亏 ' + (Number(mine.pnl_cents) > 0 ? "+" : "") + formatCoins(mine.pnl_cents)
+        + " · 已兑现 " + (Number(mine.realized_pnl_cents) > 0 ? "+" : "") + formatCoins(mine.realized_pnl_cents)
+        + " · 浮动 " + (Number(mine.floating_pnl_cents) > 0 ? "+" : "") + formatCoins(mine.floating_pnl_cents) + "</p>";
       html += "</div>";
     } else if (isLive() && !mine) {
       html += '<div class="board-me"><p>你已登录，但还没出现在这张榜上。</p></div>';

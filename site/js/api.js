@@ -221,11 +221,22 @@
         cache: "no-store",
       }).then(function (res) {
         return res.json().then(function (json) {
-          var list = Array.isArray(json) ? json : json;
-          if (typeof list === "string") {
-            try { list = JSON.parse(list); } catch (e) { list = []; }
+          var payload = json;
+          if (typeof payload === "string") {
+            try { payload = JSON.parse(payload); } catch (e) { payload = []; }
           }
-          return { status: res.status, json: { ok: res.ok, leaderboard: list } };
+          var list = [];
+          var meta = {};
+          if (Array.isArray(payload)) {
+            list = payload;
+          } else if (payload && Array.isArray(payload.rows)) {
+            list = payload.rows;
+            meta = payload;
+          } else if (payload && Array.isArray(payload.leaderboard)) {
+            list = payload.leaderboard;
+            meta = payload.board_meta || payload;
+          }
+          return { status: res.status, json: { ok: res.ok, leaderboard: list, board_meta: meta } };
         }, function () {
           return { status: res.status, json: { ok: false, error: "无法读取排行榜" } };
         });
