@@ -418,3 +418,26 @@ require("./test_live.cjs");
   console.log("demo close ok");
 })();
 
+
+// ---- trial exchange (site/js/exchange.js) keeps the demo identity ----
+{
+  const EX = require("../site/js/exchange.js");
+  const s = T.createState();
+  s.system_cents += s.client_cents;
+  s.client_cents = 0;
+  s.usdt_micros = EX.P.GRANT_MICROS;
+  const m = { reserve_micros: 3e13, outstanding_cents: 3e11, pressure_usdt: 0, as_of: new Date(0).toISOString() };
+  const qb = EX.quoteFromMarket(m, "buy", 4000e6, 0);
+  assert.strictEqual(EX.applyTrial(s, qb, "x").ok, true);
+  assert.strictEqual(s.usdt_micros, 6000e6);
+  assert.strictEqual(s.client_cents, qb.tk_cents);
+  assert.ok(T.identityHolds(s));
+  assert.ok(qb.tk_cents > 39.0e6 && qb.tk_cents < 40e6, "4,000 USDT ≈ 39.x 万枚 at 0.01 plus fee and premium");
+  const qs = EX.quoteFromMarket(m, "sell", qb.tk_cents, 0);
+  assert.strictEqual(EX.applyTrial(s, qs, "y").ok, true);
+  assert.strictEqual(s.client_cents, 0);
+  assert.ok(s.usdt_micros < 10000e6 && s.usdt_micros > 9850e6, "round trip costs two fees plus slippage both ways");
+  assert.ok(T.identityHolds(s));
+  assert.strictEqual(EX.applyTrial(s, EX.quoteFromMarket(m, "buy", 20000e6, 0), "z").ok, false);
+  console.log("trial exchange ok");
+}

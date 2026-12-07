@@ -18,38 +18,52 @@ async function freshDb() {
   return db;
 }
 
-async function user(db, email) {
+async function signup(db, email) {
   return ledger.ensureUser(db, { email, adminEmails: ["admin@example.com"] });
+}
+
+/** Sign up and swap the 10,000 USDT grant into TK, like a new customer would. */
+async function user(db, email) {
+  const a = await signup(db, email);
+  const ex = await ledger.buyTk(db, a.profile.id, 10000);
+  assert.equal(ex.ok, true);
+  a.start = Number(ex.account.balance_cents);
+  return a;
 }
 
 function symbolPrice(symbol, price) {
   return { [symbol]: price };
 }
 
-test("signup transfers 1,000,000 coins from the treasury and the supply identity holds", async () => {
+test("signup gives 10,000 simulated USDT and no TK; both identities hold", async () => {
   const db = await freshDb();
-  const a = await user(db, "a@example.com");
-  assert.equal(Number(a.account.balance_cents), ledger.SIGNUP_CENTS);
+  const a = await signup(db, "a@example.com");
+  assert.equal(Number(a.account.balance_cents), 0);
+  assert.equal(Number(a.account.usdt_micros), ledger.SIGNUP_USDT_MICROS);
   assert.equal(a.created, true);
-  const again = await user(db, "A@example.com");
+  const again = await signup(db, "A@example.com");
   assert.equal(again.created, false);
   assert.equal(again.profile.id, a.profile.id);
   const totals = await ledger.supplyTotals(db);
   assert.equal(totals.issued_cents, T.coinsToCents(T.INITIAL_SUPPLY_COINS));
   assert.equal(totals.minted_cents, 0);
   assert.equal(totals.burned_cents, 0);
-  assert.equal(totals.circulating_cents, T.coinsToCents(T.INITIAL_SUPPLY_COINS));
+  assert.equal(totals.treasury_cents, T.coinsToCents(T.INITIAL_SUPPLY_COINS));
   assert.equal(totals.ok, true);
+  assert.equal(totals.usdt_ok, true);
 });
 
-test("two signups add independently and still balance", async () => {
+test("two customers buy TK from treasury stock and still balance", async () => {
   const db = await freshDb();
-  await user(db, "a@example.com");
-  await user(db, "b@example.com");
+  const a = await user(db, "a@example.com");
+  const b = await user(db, "b@example.com");
   const totals = await ledger.supplyTotals(db);
   assert.equal(totals.issued_cents, T.coinsToCents(T.INITIAL_SUPPLY_COINS));
-  assert.equal(totals.treasury_cents, T.coinsToCents(T.INITIAL_SUPPLY_COINS) - ledger.SIGNUP_CENTS * 2);
+  assert.equal(totals.treasury_cents, T.coinsToCents(T.INITIAL_SUPPLY_COINS) - a.start - b.start);
+  assert.ok(a.start > 0 && a.start < 1000000 * 100, "fee and premium mean slightly under 1,000,000");
+  assert.ok(b.start < a.start, "the second buyer pays a higher premium");
   assert.equal(totals.ok, true);
+  assert.equal(totals.usdt_ok, true);
 });
 
 test("opening a position burns the fee, escrows the premium, and keeps the identity", async () => {
@@ -67,11 +81,12 @@ test("opening a position burns the fee, escrows the premium, and keeps the ident
   const q = result.quote;
   assert.equal(q.feeCents, Math.round(0.002 * notional));
   assert.equal(q.premiumCents, Math.round(T.premiumRate(result.position.sigma, 15) * notional));
-  assert.equal(Number(result.account.balance_cents), ledger.SIGNUP_CENTS - q.totalCents);
+  assert.equal(Number(result.account.balance_cents), a.start - q.totalCents);
   assert.equal(Number(result.account.escrow_cents), q.premiumCents);
   const totals = await ledger.supplyTotals(db);
   assert.equal(totals.burned_cents, q.feeCents);
   assert.equal(totals.circulating_cents, T.coinsToCents(T.INITIAL_SUPPLY_COINS) - q.feeCents);
+  assert.equal(totals.usdt_ok, true);
   assert.equal(totals.ok, true);
   assert.equal(totals.balance_cents + totals.escrow_cents, totals.circulating_cents);
 });
@@ -102,7 +117,7 @@ test("settlement profit mints the net gain", async () => {
   const totals = await ledger.supplyTotals(db);
   const account = await ledger.getAccount(db, a.profile.id);
   assert.equal(Number(account.escrow_cents), 0);
-  assert.equal(Number(account.balance_cents), ledger.SIGNUP_CENTS - opened.quote.totalCents + payoff);
+  assert.equal(Number(account.balance_cents), a.start - opened.quote.totalCents + payoff);
   assert.equal(totals.issued_cents, T.coinsToCents(T.INITIAL_SUPPLY_COINS));
   assert.equal(totals.minted_cents, pnl);
   assert.equal(totals.burned_cents, opened.quote.feeCents);
@@ -130,7 +145,7 @@ test("settlement at the strike burns the premium (loss)", async () => {
   const totals = await ledger.supplyTotals(db);
   const account = await ledger.getAccount(db, a.profile.id);
   assert.equal(Number(account.escrow_cents), 0);
-  assert.equal(Number(account.balance_cents), ledger.SIGNUP_CENTS - opened.quote.totalCents);
+  assert.equal(Number(account.balance_cents), a.start - opened.quote.totalCents);
   assert.equal(totals.burned_cents, opened.quote.feeCents + opened.quote.premiumCents);
   assert.equal(totals.ok, true);
 });

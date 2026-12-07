@@ -43,7 +43,23 @@ async function api(pathname, opts) {
   return { status: res.status, json };
 }
 
+/** Log in and swap the whole 10,000 USDT grant into TK through the exchange endpoint. */
 async function login(email) {
+  const session = await signin(email);
+  if (!session.created) return session;
+  const ex = await api("/exchange", {
+    method: "POST",
+    headers: authHeader(session.token),
+    body: { side: "buy", usdt_micros: ledger.SIGNUP_USDT_MICROS, request_id: "fund-" + email },
+  });
+  assert.equal(ex.status, 200, ex.json.error);
+  assert.equal(ex.json.identity, true);
+  assert.equal(ex.json.usdt_identity, true);
+  session.start = Number(ex.json.account.balance_cents);
+  return session;
+}
+
+async function signin(email) {
   const start = await api("/auth/otp/start", { method: "POST", body: { email } });
   assert.equal(start.status, 200, start.json.error);
   assert.ok(start.json.code);
@@ -63,23 +79,50 @@ test("health is public", async () => {
   assert.equal(res.json.identity, true);
 });
 
-test("email OTP signs up a user and mints the opening balance", async () => {
-  const session = await login("client1@example.com");
-  assert.equal(Number(session.account.balance_cents), ledger.SIGNUP_CENTS);
+test("email OTP signs up a user with 10,000 simulated USDT and no TK", async () => {
+  const session = await signin("client1@example.com");
+  assert.equal(Number(session.account.balance_cents), 0);
+  assert.equal(Number(session.account.usdt_micros), ledger.SIGNUP_USDT_MICROS);
   assert.equal(session.created, true);
   const me = await api("/me", { headers: authHeader(session.token) });
   assert.equal(me.status, 200);
   assert.equal(me.json.profile.email, "client1@example.com");
-  assert.equal(me.json.me.client_cents, ledger.SIGNUP_CENTS);
+  assert.equal(me.json.me.client_cents, 0);
+  assert.equal(me.json.me.usdt_micros, ledger.SIGNUP_USDT_MICROS);
   assert.equal(me.json.positions.length, 0);
+});
+
+test("exchange: quote, price protection, idempotent buy, sell back", async () => {
+  const session = await signin("swap@example.com");
+  const h = authHeader(session.token);
+  const market = await api("/market");
+  assert.equal(market.status, 200);
+  assert.ok(market.json.base_price > 0);
+  const q = await api("/exchange/quote", { method: "POST", headers: h, body: { side: "buy", usdt_micros: 1000 * 1e6 } });
+  assert.equal(q.status, 200, q.json.error);
+  const stale = await api("/exchange", { method: "POST", headers: h, body: { side: "buy", usdt_micros: 1000 * 1e6, expected_price: q.json.avg_price * 1.05, request_id: "r0" } });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.json.code, "PRICE_CHANGED");
+  const body = { side: "buy", usdt_micros: 1000 * 1e6, expected_price: q.json.avg_price, request_id: "r1" };
+  const a = await api("/exchange", { method: "POST", headers: h, body });
+  assert.equal(a.status, 200, a.json.error);
+  assert.equal(Number(a.json.exchange.tk_cents), q.json.tk_cents);
+  const again = await api("/exchange", { method: "POST", headers: h, body });
+  assert.equal(again.json.duplicate, true);
+  assert.equal(Number(again.json.account.usdt_micros), 9000 * 1e6);
+  const sell = await api("/exchange", { method: "POST", headers: h, body: { side: "sell", tk_cents: Number(a.json.exchange.tk_cents), request_id: "r2" } });
+  assert.equal(sell.status, 200, sell.json.error);
+  assert.ok(Number(sell.json.account.usdt_micros) < 10000 * 1e6, "round trip pays two fees");
+  assert.equal(sell.json.identity, true);
+  assert.equal(sell.json.usdt_identity, true);
 });
 
 test("a second login with a new code returns the same account and does not mint again", async () => {
   const first = await login("repeat@example.com");
-  const second = await login("repeat@example.com");
+  const second = await signin("repeat@example.com");
   assert.equal(second.profile.id, first.profile.id);
   assert.equal(second.created, false);
-  assert.equal(Number(second.account.balance_cents), ledger.SIGNUP_CENTS);
+  assert.equal(Number(second.account.balance_cents), first.start);
 });
 
 test("wrong OTP is rejected", async () => {
@@ -132,8 +175,8 @@ test("client can quote and place an order; a second client cannot see it", async
 
   const bobMe = await api("/me", { headers: authHeader(bob.token) });
   assert.equal(bobMe.json.positions.length, 0);
-  assert.equal(bobMe.json.me.client_cents, ledger.SIGNUP_CENTS);
-  assert.ok(aliceMe.json.me.client_cents < ledger.SIGNUP_CENTS);
+  assert.equal(bobMe.json.me.client_cents, bob.start);
+  assert.ok(aliceMe.json.me.client_cents < alice.start);
 });
 
 test("a changed expected price is returned for confirmation, not silently filled", async () => {
@@ -194,7 +237,7 @@ test("admin overview is limited to admin emails and shows clients, exposure and 
   assert.ok(res.json.clients.some((c) => c.email === "visible@example.com"));
   assert.ok(res.json.exposure.some((e) => e.symbol === "600519.SS"));
   assert.ok(res.json.large_orders.some((p) => Number(p.notional_cents) >= ledger.LARGE_NOTIONAL_CENTS));
-  assert.ok(res.json.totals.issued_cents >= ledger.SIGNUP_CENTS);
+  assert.ok(res.json.totals.issued_cents >= ledger.LEGACY_SIGNUP_CENTS);
 });
 
 test("service settle without the secret is rejected", async () => {
