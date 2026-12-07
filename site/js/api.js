@@ -65,14 +65,44 @@
     }
   }
 
+  // supabase-js is loaded as a classic script (no dynamic import(): that is a syntax error on Chrome < 63,
+  // old UC / X5 WebViews). Self-hosted copy first, because jsdelivr / unpkg are slow or blocked on some
+  // mainland-China networks; the CDNs are only a fallback.
+  var SB_SOURCES = [
+    "vendor/supabase.js?v=1",
+    "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js",
+    "https://unpkg.com/@supabase/supabase-js@2/dist/umd/supabase.js",
+  ];
+
+  function loadScript(src) {
+    return new Promise(function (resolve, reject) {
+      var el = document.createElement("script");
+      var timer = setTimeout(function () { el.onload = el.onerror = null; reject(new Error("timeout " + src)); }, 15000);
+      el.async = true;
+      el.onload = function () { clearTimeout(timer); resolve(); };
+      el.onerror = function () { clearTimeout(timer); reject(new Error("load " + src)); };
+      el.src = src;
+      document.head.appendChild(el);
+    });
+  }
+
+  function loadSupabaseLib(i) {
+    if (root.supabase && root.supabase.createClient) return Promise.resolve(root.supabase);
+    if (i >= SB_SOURCES.length) return Promise.reject(new Error("登录组件没加载出来，请检查网络后再试"));
+    return loadScript(SB_SOURCES[i]).then(function () {
+      if (root.supabase && root.supabase.createClient) return root.supabase;
+      throw new Error("bad lib");
+    }).catch(function () { return loadSupabaseLib(i + 1); });
+  }
+
   function loadSupabase() {
     if (supabaseClient) return Promise.resolve(supabaseClient);
     if (supabaseReady) return supabaseReady;
     if (!supabaseUrl() || !supabaseAnonKey()) {
       return Promise.reject(new Error("还没有配置 Supabase"));
     }
-    supabaseReady = import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm").then(function (mod) {
-      supabaseClient = mod.createClient(supabaseUrl(), supabaseAnonKey(), {
+    supabaseReady = loadSupabaseLib(0).then(function (lib) {
+      supabaseClient = lib.createClient(supabaseUrl(), supabaseAnonKey(), {
         auth: {
           persistSession: true,
           detectSessionInUrl: true,
@@ -81,7 +111,7 @@
         },
       });
       return supabaseClient;
-    });
+    }).catch(function (err) { supabaseReady = null; throw err; });
     return supabaseReady;
   }
 

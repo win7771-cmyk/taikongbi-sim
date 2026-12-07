@@ -1061,3 +1061,155 @@ main { scroll-margin-top: var(--head-h); }
 .ex-go { width: 100%; margin-top: 10px; }
 .ex-hint { margin-top: 8px; font-size: 13px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .ex-hint .ghost { padding: 4px 12px; min-height: 32px; }
+
+/* ====================================================================
+   T-12: Android / old WebView / keyboard / safe-area / tap targets.
+   Appended last so it wins; every older declaration above stays as the
+   fallback for browsers that ignore the newer syntax.
+   ==================================================================== */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+html, body {
+  /* Android: HarmonyOS Sans (Huawei), MiSans (Xiaomi), OPPO Sans, Noto Sans CJK, Droid Sans Fallback */
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "HarmonyOS Sans SC", "HarmonyOS_Sans_SC", "MiSans", "OPPOSans", "vivo Sans", "Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", "Droid Sans Fallback", "Microsoft YaHei", "Heiti SC", sans-serif;
+}
+
+/* 100vh: dynamic units are Chrome 108+; old WebViews keep the vh line, newer ones take dvh */
+body, .app { min-height: 100vh; }
+@supports (min-height: 100dvh) { body, .app { min-height: 100dvh; } }
+
+/* the starfield was background-attachment: fixed, which repaints on every scroll frame on Android
+   and is ignored by iOS; draw it on a fixed layer of its own instead */
+body { background: transparent; background-image: none; background-attachment: scroll; }
+body::before {
+  content: "";
+  position: fixed;
+  left: 0; top: 0; right: 0; bottom: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    radial-gradient(1px 1px at 12% 18%, rgba(255, 255, 255, 0.45) 50%, transparent 52%),
+    radial-gradient(1px 1px at 78% 12%, rgba(255, 255, 255, 0.28) 50%, transparent 52%),
+    radial-gradient(1.4px 1.4px at 64% 72%, rgba(226, 182, 87, 0.7) 50%, transparent 52%),
+    radial-gradient(1px 1px at 28% 86%, rgba(255, 255, 255, 0.25) 50%, transparent 52%),
+    radial-gradient(ellipse at 50% -20%, #1a3a4d 0%, transparent 58%);
+}
+
+/* width: min() is Chrome 79+; inset is Chrome 87+; left:50% + translateX blurs/jumps in some WebViews */
+.app { width: 100%; max-width: 520px; }
+.tabbar, .order-dock {
+  left: 0; right: 0; margin-left: auto; margin-right: auto;
+  width: 100%; max-width: 520px; transform: none;
+}
+.tabbar { -webkit-backdrop-filter: blur(12px); }
+.toast { left: 0; right: 0; margin: 0 auto; transform: none; width: calc(100% - 28px); max-width: 440px; }
+.sheet { top: 0; right: 0; bottom: 0; left: 0; }
+.sheet-backdrop { top: 0; right: 0; bottom: 0; left: 0; }
+.sheet-panel { left: 0; right: 0; margin: 0 auto; transform: none; width: 100%; max-width: 520px; max-height: 90vh; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.sheet-panel { padding-bottom: 16px; padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+.tabbar { padding-bottom: 0; padding-bottom: env(safe-area-inset-bottom, 0px); }
+.banner { padding-top: 10px; padding-top: calc(10px + env(safe-area-inset-top, 0px)); }
+
+/* number grids: a long amount used to push the right column off a 360px screen */
+.stat-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.stat { min-width: 0; }
+.stat-v { overflow-wrap: anywhere; word-break: break-word; font-size: 15px; }
+.stat-v .tkb { vertical-align: -0.1em; }
+.kv, .kv2 > div, .row > b, .row > span { min-width: 0; }
+
+/* tap targets >= 44px (visible size stays; small pills get an invisible hit area) */
+.back { min-height: 44px; }
+.seg2 button, .pos-tabs button, .mtabs button { min-height: 44px; }
+.auth-chip, .link, .intra-toggle, .ghost.small { position: relative; }
+.auth-chip::before, .link::before, .intra-toggle::before, .ghost.small::before {
+  content: "";
+  position: absolute;
+  left: -6px; right: -6px;
+  top: 50%; height: 44px; margin-top: -22px;
+}
+.dots .dot { width: 44px; height: 44px; }
+.dots { gap: 0; }
+.dots .dot::after { left: 18px; top: 19px; }
+.dots .dot.on::after { left: 15px; }
+.tabbar button { min-height: 56px; }
+
+/* on-screen keyboard: fold the fixed bars away so the amount field has room */
+.kbd .tabbar { display: none; }
+.kbd .order-dock { bottom: 0; padding-bottom: 8px; }
+.kbd .order-dock .dock-note { display: none; }
+html.kbd { --head-h: 0px !important; }
+.kbd .app-head { position: static; }
+.kbd .filter-bar, .kbd .pos-tabs { top: 0; }
+.kbd main.has-dock { padding-bottom: 130px; }
+.kbd input { scroll-margin: 90px 0 140px; }
+
+/* low-end phones: no blur on the fixed bars */
+.lite .app-head, .lite .tabbar, .lite .filter-bar, .lite .pos-tabs { -webkit-backdrop-filter: none; backdrop-filter: none; background: #08131a; }
+
+/* chart: a long press must not open Android's image/text menu */
+.intra-plot { -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+
+/* short screens: iPhone SE, small Androids */
+@media (max-height: 700px) {
+  .app-head .banner { padding-top: 3px; padding-top: calc(3px + env(safe-area-inset-top, 0px)); padding-bottom: 3px; font-size: 13px; }
+  .app-head .topbar { padding-top: 5px; padding-bottom: 5px; }
+}
+@media (max-width: 340px) {
+  .admin-table th, .admin-table td { padding: 7px 2px; font-size: 11px; }
+  .admin-table td .mode-badge { font-size: 10px; padding: 0 3px; margin-left: 2px; }
+  .brand-wrap { gap: 6px; }
+  .balance { font-size: 15px; }
+  .card, .panel { padding-left: 12px; padding-right: 12px; }
+}
+
+/* landscape phones: the 148px sticky header + pay dock + tab bar used to leave no room for content */
+@media (orientation: landscape) and (max-height: 520px) {
+  html { --head-h: 0px !important; --nav-h: calc(46px + env(safe-area-inset-bottom, 0px)); --nav-pad: calc(var(--nav-h) + 12px); }
+  .app-head { position: static; }
+  .filter-bar, .pos-tabs { top: 0; }
+  .app-head .banner { padding-top: 2px; padding-bottom: 2px; font-size: 12px; }
+  .app-head .topbar { padding: 3px 16px; }
+  .app-head .logo { width: 28px; height: 28px; }
+  .tabbar button { min-height: 46px; font-size: 13px; }
+  .order-dock { padding: 5px 14px 5px; }
+  .dock-note { display: none; }
+  main.has-dock { padding-bottom: calc(var(--nav-pad) + 64px); }
+  .toast { top: 6px; }
+  .sheet-panel { max-height: 94vh; }
+}
+
+/* flex gap fallback (Chrome < 84: some WeChat X5 / UC / Huawei WebViews) */
+.no-flex-gap .topbar > * + * { margin-left: 12px; }
+.no-flex-gap .brand-wrap > * + * { margin-left: 10px; }
+.no-flex-gap .card-head > * + * { margin-left: 10px; }
+.no-flex-gap .row > * + * { margin-left: 10px; }
+.no-flex-gap .badges > * { margin: 0 6px 6px 0; }
+.no-flex-gap .card-actions > * { margin: 0 8px 8px 0; }
+.no-flex-gap .quick > * { margin: 0 8px 8px 0; }
+.no-flex-gap .seg > * { margin: 0 8px 8px 0; }
+.no-flex-gap .chips > * { margin: 0 8px 8px 0; }
+.no-flex-gap .dots > * + * { margin-left: 6px; }
+.no-flex-gap .entry > * + * { margin-top: 3px; }
+.no-flex-gap .status > * + * { margin-left: 5px; }
+.no-flex-gap .summary > * + * { margin-left: 10px; }
+.no-flex-gap .summary > span > * + * { margin-top: 2px; }
+.no-flex-gap .rows > * + * { margin-top: 6px; }
+.no-flex-gap .stock-row > * + * { margin-left: 10px; }
+.no-flex-gap .pagebar > * + * { margin-left: 8px; }
+.no-flex-gap .hours > * + * { margin-left: 10px; }
+.no-flex-gap .opt > * + * { margin-top: 1px; }
+.no-flex-gap .stamp > * + * { margin-left: 8px; }
+.no-flex-gap .hours-status > * + * { margin-top: 2px; }
+.no-flex-gap .pos-head > * + * { margin-left: 10px; }
+.no-flex-gap .track-text > * + * { margin-left: 8px; }
+.no-flex-gap .kv2 > div > * + * { margin-left: 6px; }
+.no-flex-gap .intra-head > * + * { margin-left: 8px; }
+.no-flex-gap .intra-info > * + * { margin-left: 6px; }
+.no-flex-gap .intra-live > * + * { margin-left: 5px; }
+.no-flex-gap .intra .intra-msg > * + * { margin-left: 6px; }
+.no-flex-gap .spark-legend > * + * { margin-left: 12px; }
+.no-flex-gap .ex-quick > * + * { margin-left: 8px; }
+.no-flex-gap .ex-hint > * { margin: 0 8px 8px 0; }
+
+/* T-12 feedback: small notes */
+.close-pnl-note { font-size: 12px; margin-top: 2px; }
+.notional-hint { margin: 8px 2px 0; }

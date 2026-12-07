@@ -244,11 +244,24 @@
         + (best.avg ? ' <i class="intra-tz">均价 ' + fmtPx(best.avg, st.built.prev) + "</i>" : "");
     }
     function hide() { cur.setAttribute("hidden", ""); info.innerHTML = home; }
-    plot.addEventListener("pointerdown", show);
-    plot.addEventListener("pointermove", function (ev) { if (ev.pointerType === "mouse" || ev.buttons) show(ev); });
-    plot.addEventListener("pointerup", hide);
-    plot.addEventListener("pointercancel", hide);
-    plot.addEventListener("pointerleave", hide);
+    if (root.PointerEvent) {
+      plot.addEventListener("pointerdown", show);
+      plot.addEventListener("pointermove", function (ev) { if (ev.pointerType === "mouse" || ev.buttons) show(ev); });
+      plot.addEventListener("pointerup", hide);
+      plot.addEventListener("pointercancel", hide);
+      plot.addEventListener("pointerleave", hide);
+    } else {
+      // Chrome < 55 / old UC and X5 WebViews have no pointer events
+      var pt = function (ev) { var t = ev.touches && ev.touches[0]; return t ? { clientX: t.clientX, clientY: t.clientY } : ev; };
+      plot.addEventListener("touchstart", function (ev) { show(pt(ev)); }, { passive: true });
+      plot.addEventListener("touchmove", function (ev) { show(pt(ev)); }, { passive: true });
+      plot.addEventListener("touchend", hide);
+      plot.addEventListener("touchcancel", hide);
+      plot.addEventListener("mousedown", show);
+      plot.addEventListener("mouseup", hide);
+    }
+    // a long press on Android would open the image / text menu over the crosshair
+    plot.addEventListener("contextmenu", function (ev) { ev.preventDefault(); });
   }
 
   var active = null; // { el, opts, timer }
