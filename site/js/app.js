@@ -401,7 +401,7 @@
     var myId = mine && mine.id;
     var rows = filtered.filter(function (r) { return !(myId && String(r.id) === String(myId)); });
     if (limit) rows = rows.slice(0, limit);
-    var rankHead = tab === "human" ? "真人名次" : (tab === "bot" ? "机器人名次" : "总榜");
+    var rankHead = "名次";
     html += '<table class="admin-table"><thead><tr><th>' + rankHead + '</th><th>账户</th><th class="num">权益</th><th class="num">盈亏</th><th class="num">持仓</th></tr></thead><tbody>';
     function renderRow(r, forceMe) {
       var name = esc(r.display_name || "匿名");

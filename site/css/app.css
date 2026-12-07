@@ -1010,3 +1010,8 @@ main { scroll-margin-top: var(--head-h); }
 .admin-table th.num,
 .admin-table td.num { text-align: right; white-space: nowrap; }
 .board-me p.muted { font-size: 12.5px; line-height: 1.45; }
+
+@media (max-width: 420px) {
+  .admin-table th, .admin-table td { padding: 7px 3px; font-size: 12px; }
+  .admin-table td .mode-badge { display: inline-block; margin-left: 0; margin-top: 2px; }
+}
