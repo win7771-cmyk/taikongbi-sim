@@ -18,9 +18,15 @@ async function funded(db, opts) {
   return a;
 }
 
-async function freshDb() {
+// Older tests check the ledger rules with no issuance spread and no option risk limits;
+// T-11 tests pass { t11: true } to keep the shipped defaults (1 % spread, limits on).
+async function freshDb(opts) {
   const db = await fromPglite();
   await applyMigrations(db, MIGRATIONS_DIR);
+  if (!(opts && opts.t11)) {
+    await db.query("UPDATE app.settings SET value = 'false' WHERE key = 'risk_limits_enabled'");
+    await db.query("UPDATE app.settings SET value = '0' WHERE key = 'tk_issue_spread'");
+  }
   return db;
 }
 
@@ -482,10 +488,12 @@ test("SQL tk_quote_calc matches site/js/exchange.js", async () => {
       }
     }
   }
-  for (const [side, amount, r, c, x] of cases) {
-    const sql = ledger.asObj((await q1(db, "SELECT app.tk_quote_calc($1, $2, $3, $4, $5) AS r", [side, amount, r, c, x])).r);
-    const js = EX.quote(side, amount, r, c, x);
-    const tag = [side, amount, r, c, x].join(" ");
+  for (const [side, amount, r, c, x, sp] of cases.flatMap((k) => [k.concat(0), k.concat(0.01)])) {
+    const sql = ledger.asObj((await q1(db, "SELECT app.tk_quote_calc($1, $2, $3, $4, $5, $6) AS r", [side, amount, r, c, x, sp])).r);
+    const js = EX.quote(side, amount, r, c, x, sp);
+    const tag = [side, amount, r, c, x, sp].join(" ");
+    assert.equal(!!sql.floored, js.floored, "floored " + tag);
+    if (side === "buy") assert.ok(Number(sql.avg_price) >= Number(sql.base_price) * (1 + sp) * (1 - 1e-12), "buy never below the issue price " + tag);
     assert.ok(Math.abs(Number(sql.tk_cents) - js.tk_cents) <= 1, "tk " + tag);
     assert.ok(Math.abs(Number(sql.usdt_micros) - js.usdt_micros) <= 1, "usdt " + tag);
     assert.equal(Number(sql.fee_micros), js.fee_micros, "fee " + tag);
@@ -630,4 +638,163 @@ test("SQL bot_exchange_tick trades a little, within caps, and records price hist
   await db.query("SELECT app.set_bots_enabled(false)");
   const off = ledger.asObj((await q1(db, "SELECT app.bot_exchange_tick() AS r")).r);
   assert.equal(off.skipped, "bots_disabled");
+});
+
+// ---------------- T-11: issuance spread, option risk limits, market-like bots ----------------
+
+test("T-11 issuance spread: buys pay base x 1.01 (x positive market premium; issue price is the floor), base rises, sells unchanged, toggle", async () => {
+  const db = await freshDb({ t11: true });
+  const a = await ledger.ensureUser(db, { email: "iss@example.com" });
+  const s0 = await state(db);
+  assert.equal(Number(s0.issue_spread), 0.01);
+  const ex = ledger.asObj((await q1(db, "SELECT app.tk_exchange($1, $2::jsonb) AS r", [a.profile.id,
+    JSON.stringify({ side: "buy", usdt_micros: 1000e6, request_id: "b1" })])).r);
+  assert.equal(ex.ok, true);
+  const q = ex.quote;
+  const base0 = Number(s0.base_price);
+  const avg = EX.avgPremium(Number(s0.pressure_usdt), 998);
+  assert.ok(Math.abs(Number(q.avg_price) / (base0 * 1.01 * (1 + Math.max(avg, 0))) - 1) < 1e-12, "spread first, then market premium");
+  assert.equal(Number(q.issue_spread), 0.01);
+  assert.ok(Math.abs(Number(q.issue_price) / (base0 * 1.01) - 1) < 1e-12);
+  assert.ok(Number(q.spread_micros) > 9.9e6, "about 1 % of 998 USDT above base stays in the reserve");
+  const s1 = await state(db);
+  assert.ok(Number(s1.base_price) > base0, "base price rises with a buy");
+  assert.equal(Number((await q1(db, "SELECT issue_spread FROM app.tk_exchanges WHERE request_id = 'b1'")).issue_spread), 0.01);
+  assert.deepEqual(await identities(db), { supply: true, usdt: true });
+  // sell: no spread, market premium only, minus 0.2 %
+  const tk = Number(ex.exchange.tk_cents);
+  const sell = ledger.asObj((await q1(db, "SELECT app.tk_quote('sell', $1) AS r", [tk])).r);
+  assert.equal(Number(sell.issue_spread), 0);
+  assert.ok(Math.abs(Number(sell.price_mult) - (1 + Number(sell.avg_premium))) < 1e-12);
+  // a weak market does not discount new coins (floor = issue price) but sellers get the discount
+  await db.query("UPDATE app.tk_market_state SET pressure_usdt = -40000, pressure_at = now() WHERE id = 1");
+  const weak = ledger.asObj((await q1(db, "SELECT app.tk_quote('buy', 100000000) AS r")).r);
+  assert.equal(weak.floored, true);
+  assert.ok(Math.abs(Number(weak.avg_price) / (Number(weak.base_price) * 1.01) - 1) < 1e-12);
+  const weakSell = ledger.asObj((await q1(db, "SELECT app.tk_quote('sell', 1000000) AS r")).r);
+  assert.ok(Number(weakSell.avg_price) < Number(weakSell.base_price));
+  // a hot market multiplies on top of the issue price
+  await db.query("UPDATE app.tk_market_state SET pressure_usdt = 40000, pressure_at = now() WHERE id = 1");
+  const hot = ledger.asObj((await q1(db, "SELECT app.tk_quote('buy', 100000000) AS r")).r);
+  assert.ok(Math.abs(Number(hot.avg_price) / (Number(hot.base_price) * 1.01 * (1 + Number(hot.avg_premium))) - 1) < 1e-12);
+  // toggle off
+  await db.query("UPDATE app.settings SET value = '0' WHERE key = 'tk_issue_spread'");
+  await db.query("UPDATE app.tk_market_state SET pressure_usdt = 0, pressure_at = now() WHERE id = 1");
+  const off = ledger.asObj((await q1(db, "SELECT app.tk_quote('buy', 100000000) AS r")).r);
+  assert.equal(Number(off.issue_spread), 0);
+  assert.ok(Math.abs(Number(off.price_mult) - (1 + Number(off.avg_premium))) < 1e-12);
+  const m = ledger.asObj((await q1(db, "SELECT public.tk_market(24) AS r")).r);
+  assert.equal(Number(m.issue_spread), 0);
+  assert.equal(m.risk.enabled, true);
+});
+
+test("T-11 risk limits: single order, per user, per symbol; clear errors; nothing written; scales with buffer; toggle", async () => {
+  const db = await freshDb({ t11: true });
+  const users = [];
+  for (let i = 0; i < 6; i++) users.push(await funded(db, { email: "risk" + i + "@example.com" }));
+  const lastUser = users.pop();
+  const lim = ledger.asObj((await q1(db, "SELECT app.risk_limits() AS r")).r);
+  assert.equal(Number(lim.buffer_usdt), 40000);
+  const base = Number(lim.base_price);
+  assert.ok(Math.abs(Number(lim.single_order_cents) - Math.floor(800 / base * 100)) <= 1);
+  assert.ok(Math.abs(Number(lim.symbol_open_cents) - Math.floor(6000 / base * 100)) <= 1);
+  const single = Number(lim.single_order_cents);
+  const tryOrder = async (uid, notional, symbol) => {
+    try {
+      await placeTestOrder(db, uid, { notional_cents: notional, symbol: symbol || "600519.SS" });
+      return null;
+    } catch (err) { return err; }
+  };
+  const before = Number((await q1(db, "SELECT count(*) AS n FROM app.positions")).n);
+  let err = await tryOrder(users[0].profile.id, single + 100);
+  assert.ok(err && /单笔名义本金最多/.test(err.message), String(err && err.message));
+  assert.equal(Number((await q1(db, "SELECT count(*) AS n FROM app.positions")).n), before, "rejected order writes nothing");
+  // per user: 5 % of buffer = 2.5 single orders
+  assert.equal(await tryOrder(users[0].profile.id, single), null);
+  assert.equal(await tryOrder(users[0].profile.id, single), null);
+  err = await tryOrder(users[0].profile.id, single);
+  assert.ok(err && /未到期名义本金合计最多/.test(err.message), String(err && err.message));
+  // per symbol: 15 % of buffer across everyone (fees burned by orders grow the buffer a little, so re-read live)
+  const symRoom = async () => Number((await q1(db, "SELECT (app.risk_limits()->>'symbol_open_cents')::bigint AS v")).v)
+    - Number((await q1(db, "SELECT COALESCE(sum(notional_cents), 0) AS s FROM app.positions WHERE symbol = '600519.SS' AND status = 'open'")).s);
+  let room = await symRoom();
+  let k = 1, sawPartial = false;
+  while (room >= 10000 && k < 60) {
+    const u = users[1 + (k % 4)];
+    k += 1;
+    if (room < single && !sawPartial) {
+      err = await tryOrder(u.profile.id, Math.floor(room / 100) * 100 + 5000);
+      assert.ok(err && /该股票平台总敞口只剩/.test(err.message), String(err && err.message));
+      sawPartial = true;
+    }
+    const e = await tryOrder(u.profile.id, Math.max(10000, Math.min(single, Math.floor(room / 100) * 100 - 100)));
+    assert.ok(!e || /未到期名义本金/.test(e.message), String(e && e.message));
+    room = await symRoom();
+  }
+  assert.ok(sawPartial, "saw the partial-room message");
+  const symCap = Number(lim.symbol_open_cents);
+  err = await tryOrder(lastUser.profile.id, 100000);
+  assert.equal(err && err.message, "该股票平台总敞口已满，请换一只或稍后再试");
+  assert.equal(await tryOrder(lastUser.profile.id, 100000, "000858.SZ"), null, "another symbol still has room");
+  assert.deepEqual(await identities(db), { supply: true, usdt: true });
+  // snapshot for bots
+  const snap = ledger.asObj((await q1(db, "SELECT app.risk_snapshot() AS r")).r);
+  assert.ok(Number(snap.symbols["600519.SS"]) >= symCap - 10000);
+  // a bigger buffer raises every limit in proportion
+  await db.query("UPDATE app.settings SET value = '80000' WHERE key = 'risk_buffer_usdt'");
+  const lim2 = ledger.asObj((await q1(db, "SELECT app.risk_limits() AS r")).r);
+  assert.ok(Math.abs(Number(lim2.symbol_open_cents) / Number((await q1(db, "SELECT (app.risk_limits()->>'symbol_open_cents')::bigint AS v")).v) - 1) < 1e-9);
+  assert.ok(Number(lim2.symbol_open_cents) > 1.9 * symCap * (Number(lim.base_price) / Number(lim2.base_price)) * 0.99);
+  assert.equal(await tryOrder(lastUser.profile.id, 100000), null, "room again after the buffer doubled");
+  // reserve mode and the off switch
+  await db.query("UPDATE app.settings SET value = 'reserve' WHERE key = 'risk_buffer_mode'");
+  const lim3 = ledger.asObj((await q1(db, "SELECT app.risk_limits() AS r")).r);
+  assert.equal(lim3.mode, "reserve");
+  assert.ok(Number(lim3.buffer_usdt) > 0);
+  await db.query("UPDATE app.settings SET value = 'fixed' WHERE key = 'risk_buffer_mode'");
+  await db.query("UPDATE app.settings SET value = '1000' WHERE key = 'risk_buffer_usdt'");
+  err = await tryOrder(users[1].profile.id, 100000, "300750.SZ");
+  assert.ok(err && /单笔名义本金最多|未到期名义本金/.test(err.message));
+  await db.query("UPDATE app.settings SET value = 'false' WHERE key = 'risk_limits_enabled'");
+  assert.equal(await tryOrder(users[1].profile.id, 100000, "300750.SZ"), null);
+});
+
+test("T-11 risk buffer grows with platform option P&L (fixed_plus_pnl)", async () => {
+  const db = await freshDb({ t11: true });
+  const u = await funded(db, { email: "pnl@example.com" });
+  const l0 = ledger.asObj((await q1(db, "SELECT app.risk_limits() AS r")).r);
+  const pos = await placeTestOrder(db, u.profile.id, { notional_cents: 50000 * 100 });
+  // fee burned at order time is platform income
+  const l1 = ledger.asObj((await q1(db, "SELECT app.risk_limits() AS r")).r);
+  assert.ok(Number(l1.platform_pnl_usdt) > 0 && Number(l1.buffer_usdt) > Number(l0.buffer_usdt));
+  // settle at the strike: the premium is burned, platform pnl grows again
+  await db.query("SELECT app.settle_position($1, $2::jsonb)", [pos.id, JSON.stringify({ price: 100, settle_date: "2027-01-06" })]);
+  const l2 = ledger.asObj((await q1(db, "SELECT app.risk_limits() AS r")).r);
+  assert.ok(Number(l2.buffer_usdt) > Number(l1.buffer_usdt), "a client loss adds to the buffer");
+});
+
+test("T-11 bots: the further the price is below base, the more each bot leans to buy", async () => {
+  const db = await freshDb({ t11: true });
+  await db.query("SELECT app.ensure_bots()");
+  await db.query(`SELECT app.tk_exchange(app.bot_user_id(bot_id),
+      jsonb_build_object('side', 'buy', 'usdt_micros', 5000000000, 'request_id', 'seed-' || bot_id)) FROM app.bot_roster`);
+  const share = async (pressure) => {
+    await db.query("UPDATE app.tk_market_state SET pressure_usdt = $1, pressure_at = now() WHERE id = 1", [pressure]);
+    let buys = 0, n = 0, pb = 0;
+    for (let i = 0; i < 6; i++) {
+      await db.query("SELECT setseed($1)", [0.1 + i / 10]);
+      const r = ledger.asObj((await q1(db, "SELECT app.bot_exchange_tick(300, true) AS r")).r);
+      for (const d of r.done) { n += 1; pb += Number(d.p_buy); if (d.side === "buy") buys += 1; }
+    }
+    return { buyShare: buys / n, pBuy: pb / n, n };
+  };
+  const below = await share(-15114);  // market about 3 % under base
+  const flat = await share(0);
+  const above = await share(15114);   // about 3 % over base
+  assert.ok(below.pBuy > flat.pBuy && flat.pBuy > above.pBuy, JSON.stringify({ below, flat, above }));
+  assert.ok(below.buyShare > 0.65, "most bots buy a 3 % discount: " + below.buyShare);
+  assert.ok(above.buyShare < 0.4, "most bots sell a 3 % premium: " + above.buyShare);
+  await db.query("UPDATE app.settings SET value = 'legacy' WHERE key = 'bot_exchange_mode'");
+  const legacy = ledger.asObj((await q1(db, "SELECT app.bot_exchange_tick(30, true) AS r")).r);
+  assert.equal(legacy.mode, "legacy");
 });

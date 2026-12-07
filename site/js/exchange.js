@@ -6,6 +6,8 @@
    Trade price = base x (1 + premium); premium = 0.20 x tanh(X / 100,000 USDT),
    X = recent net buying in USDT, halving every 2 hours. A trade pays the
    average premium along its own path, so a large order slips. Fee 0.2 %.
+   Issuance spread (T-11): buys pay base x (1 + issue_spread) x (1 + max(avg premium, 0));
+   issue_spread comes from app.settings 'tk_issue_spread' (default 1 %). Sells are unchanged.
    Units: USDT in micros (1e-6), TK in cents (1/100 coin).
 */
 (function (root, factory) {
@@ -24,6 +26,7 @@
     GRANT_MICROS: 10000 * 1000000,
     MIN_BUY_MICROS: 1000000,
     MIN_SELL_CENTS: 10000,
+    ISSUE_SPREAD: 0.01,
   };
 
   function basePrice(reserveMicros, outstandingCents) {
@@ -51,9 +54,12 @@
   }
 
   /** side "buy": amount = USDT micros paid (fee included). side "sell": amount = TK cents. */
-  function quote(side, amount, reserveMicros, outstandingCents, pressure) {
+  function quote(side, amount, reserveMicros, outstandingCents, pressure, issueSpread) {
     var base = basePrice(reserveMicros, outstandingCents);
+    var s = Math.min(Math.max(Number(issueSpread) || 0, 0), 0.2);
     var spot = base * (1.0 + premium(pressure));
+    var buySpot = base * (1.0 + s) * (1.0 + Math.max(premium(pressure), 0.0));
+    var mult = 1.0, floored = false, ref = spot;
     var amt = Math.floor(Number(amount));
     if (!(amt > 0)) return { ok: false, error: "兑换数量无效" };
     var fee, net, gross, out, tk, d, avg, price, resAfter, outAfter;
@@ -62,8 +68,11 @@
       net = amt - fee;
       d = net / 1000000.0;
       avg = avgPremium(pressure, d);
-      price = base * (1.0 + avg);
+      floored = avg < 0;
+      mult = (1.0 + s) * (1.0 + Math.max(avg, 0.0));
+      price = base * mult;
       tk = Math.floor(net / (price * 10000.0));
+      ref = buySpot;
       gross = amt;
       out = amt;
       resAfter = reserveMicros + amt;
@@ -72,7 +81,8 @@
       tk = amt;
       d = -(amt * base / 100.0);
       avg = avgPremium(pressure, d);
-      price = base * (1.0 + avg);
+      mult = 1.0 + avg;
+      price = base * mult;
       gross = Math.floor(amt * price * 10000.0);
       fee = Math.ceil(gross * 0.002);
       out = gross - fee;
@@ -92,14 +102,20 @@
       base_price: base,
       avg_price: price,
       avg_premium: avg,
+      price_mult: mult,
+      issue_spread: side === "buy" ? s : 0,
+      issue_price: base * (1.0 + s),
+      floored: floored,
+      spread_micros: side === "buy" ? Math.max(net - Math.floor(tk * base * 10000.0), 0) : 0,
       spot_before: spot,
+      buy_spot_before: buySpot,
       pressure_before: pressure,
       pressure_after: pressure + d,
       reserve_after: resAfter,
       outstanding_after: outAfter,
       base_after: baseAfter,
       spot_after: baseAfter * (1.0 + premium(pressure + d)),
-      slippage: spot > 0 ? price / spot - 1.0 : 0,
+      slippage: ref > 0 ? price / ref - 1.0 : 0,
     };
   }
 
@@ -108,7 +124,13 @@
     if (!m) return { ok: false, error: "币价还没加载" };
     var asOf = m.as_of ? Date.parse(m.as_of) : nowMs;
     var x = decay(Number(m.pressure_usdt || 0), asOf, nowMs == null ? Date.now() : nowMs);
-    return quote(side, amount, Number(m.reserve_micros || 0), Number(m.outstanding_cents || 0), x);
+    return quote(side, amount, Number(m.reserve_micros || 0), Number(m.outstanding_cents || 0), x, issueSpreadOf(m));
+  }
+
+  function issueSpreadOf(m) {
+    if (m && m.issue_spread != null) return Number(m.issue_spread) || 0;
+    if (m && m.params && m.params.issue_spread != null) return Number(m.params.issue_spread) || 0;
+    return 0;
   }
 
   function spotFromMarket(m, nowMs) {
@@ -116,7 +138,9 @@
     var asOf = m.as_of ? Date.parse(m.as_of) : nowMs;
     var x = decay(Number(m.pressure_usdt || 0), asOf, nowMs == null ? Date.now() : nowMs);
     var base = basePrice(Number(m.reserve_micros || 0), Number(m.outstanding_cents || 0));
-    return { base: base, premium: premium(x), price: base * (1 + premium(x)), pressure: x };
+    var s = issueSpreadOf(m);
+    return { base: base, premium: premium(x), price: base * (1 + premium(x)), pressure: x,
+             issue_spread: s, issue_price: base * (1 + s), buy_price: base * (1 + s) * (1 + Math.max(premium(x), 0)) };
   }
 
   /** Trial (local, not on the ledger): apply a quote to a demo wallet. */
@@ -161,6 +185,7 @@
     quote: quote,
     quoteFromMarket: quoteFromMarket,
     spotFromMarket: spotFromMarket,
+    issueSpreadOf: issueSpreadOf,
     applyTrial: applyTrial,
     formatUsdt: formatUsdt,
     formatPrice: formatPrice,
