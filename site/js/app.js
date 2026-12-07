@@ -444,7 +444,7 @@
       + '<button type="button" class="' + (buy ? "on" : "") + '" data-action="ex-side" data-value="buy">USDT → 太空币</button>'
       + '<button type="button" class="' + (!buy ? "on" : "") + '" data-action="ex-side" data-value="sell">太空币 → USDT</button></div>'
       + '<label class="ex-input"><span>' + (buy ? "花多少 USDT" : "卖多少太空币") + "</span>"
-      + '<input id="ex-amount" type="text" inputmode="decimal" autocomplete="off" placeholder="' + (buy ? "例如 1000" : "例如 100000") + '" value="' + esc(exDraft.amount) + '"></label>'
+      + '<input id="ex-amount" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" placeholder="' + (buy ? "例如 1000" : "例如 100000") + '" value="' + esc(exDraft.amount) + '"></label>'
       + '<div class="quick ex-quick">'
       + [["0.25", "1/4"], ["0.5", "一半"], ["1", "全部"]].map(function (x) {
         return '<button type="button" data-action="ex-frac" data-value="' + x[0] + '">' + x[1] + "</button>";
@@ -1000,7 +1000,7 @@
       if (!box || document.hidden) return;
       var n = box.children.length;
       var i = Math.round(box.scrollLeft / Math.max(box.clientWidth, 1));
-      box.scrollTo({ left: ((i + 1) % n) * box.clientWidth, behavior: "smooth" });
+      scrollBoxTo(box, ((i + 1) % n) * box.clientWidth);
     }, 4500);
   }
 
@@ -1279,13 +1279,14 @@
     });
     html += "</div>";
     html += '<div class="step">② 名义本金（太空币）</div>'
-      + '<input id="notional" type="text" inputmode="decimal" autocomplete="off" value="' + esc(draft.notional) + '" aria-label="名义本金">'
+      + '<input id="notional" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" value="' + esc(draft.notional) + '" aria-label="名义本金">'
       + '<div class="quick">'
       + [["10000", "1万"], ["50000", "5万"], ["100000", "10万"]].map(function (q) {
         var on = String(parseNotional(draft.notional)) === String(Number(q[0]) * 100);
         return '<button type="button" class="' + (on ? "on" : "") + '" data-action="notional" data-value="' + q[0] + '">' + q[1] + "</button>";
       }).join("")
-      + "</div>";
+      + "</div>"
+      + '<p class="muted hint notional-hint">名义本金 = 你押注的那部分股票的市值。涨跌多少，就按这个金额的比例算盈亏。</p>';
     html += '<div class="step">③ 费用明细</div><section class="bill" id="bill"></section>';
     html += '<div class="order-dock"><button type="button" class="primary submit" id="submit-order" data-action="submit-order">支付</button>'
       + '<p class="dock-note" id="dock-note"></p></div>';
@@ -1322,6 +1323,7 @@
     var note = document.getElementById("dock-note");
     if (!bill || !button) return;
     var p = orderPreview();
+    var rkErr = false;
     if (!p.quote) {
       bill.innerHTML = '<p class="err">' + esc(p.error) + "</p>";
       button.disabled = true;
@@ -1331,12 +1333,25 @@
     }
     if (!p.error) {
       var rk = localRiskCheck(p);
-      if (rk) p.error = rk;
+      if (rk) { p.error = rk; rkErr = true; }
     }
     var q = p.quote;
     var u = p.underlying;
     var call = draft.side === "call";
     var bePct = formatPct(p.be.pct);
+    var overBalance = !!p.error && p.error.indexOf("余额不足") === 0;
+    if (p.error && (rkErr || (overBalance && q.totalCents > 5 * (state.client_cents || 0) && q.totalCents > 1e9))) {
+      // way over the limit or the balance: show just the reason, not absurd premium figures
+      bill.innerHTML = '<div class="bill-title">' + esc(u.name) + " · " + draft.tenor + "天" + sideLabel(draft.side) + "</div>"
+        + '<div class="row"><span>名义本金</span><b id="bill-notional">' + coins(p.notionalCents) + "</b></div>"
+        + '<p class="err">' + esc(p.error) + "</p>"
+        + '<p class="muted hint">金额远超可用额度，费用明细先不显示，调小后再看。</p>'
+        + (overBalance ? '<p class="ex-hint">太空币不够？你有 ' + esc(fmtU(state.usdt_micros || 0)) + ' 模拟 USDT，可以先换成太空币。<button type="button" class="ghost" data-action="goto-exchange">去兑换</button></p>' : "");
+      button.disabled = true;
+      button.textContent = sessionPending ? "正在登录…" : "支付";
+      note.innerHTML = "";
+      return;
+    }
     bill.innerHTML = ""
       + '<div class="bill-title">' + esc(u.name) + " · " + draft.tenor + "天" + sideLabel(draft.side) + " · 到期 " + esc(p.expiry) + "</div>"
       + '<div class="row"><span>名义本金</span><b id="bill-notional">' + coins(p.notionalCents) + "</b></div>"
@@ -1754,6 +1769,7 @@
     var html = '<div class="close-sum">'
       + '<div class="k">可拿回</div><div class="close-get">' + coins(q.receive_cents) + "</div>"
       + '<div class="close-pnl ' + pnlClass(q.pnl_cents) + '">这笔' + (q.pnl_cents >= 0 ? "赚 " : "亏 ") + esc(formatCoins(Math.abs(q.pnl_cents))) + " · " + esc(pctText(q.pnl_pct, 1)) + "</div>"
+      + '<div class="muted close-pnl-note">相对已付权利金，已扣平仓手续费，不含当初的开仓手续费。</div>'
       + "</div>"
       + '<div class="kv2 close-kv">'
       + "<div><span class=\"k\">当前价值</span><b>" + coins(q.value_cents) + "</b></div>"
@@ -1873,7 +1889,7 @@
         + '<div class="k">可用余额</div>'
         + '<div class="nav-hero">' + coins(state.client_cents) + "</div>"
         + '<p class="muted">模拟 USDT ' + fmtU(state.usdt_micros || 0) + "（不可提现）</p>"
-        + "<p>这是你登录后的账户，记在统一账本里。新开户送 10,000 模拟 USDT，在下面兑换成太空币后才能买期权；老账户保留原来的太空币。</p>"
+        + "<p>这是你登录后的账户，记在统一账本里。" + walletHint() + "</p>"
         + (email ? '<p class="muted">已登录 ' + esc(email) + "。换手机只要再用这个邮箱登录，账户还在。</p>" : "")
         + '<p class="muted">托管中的权利金 ' + coins(state.escrow_cents) + "，到期赚了由系统增发赔付，亏了销毁。</p>"
         + "</section>"
@@ -1889,7 +1905,7 @@
       + '<div class="k">可用余额</div>'
       + '<div class="nav-hero">' + coins(state.client_cents) + "</div>"
       + '<p class="muted">模拟 USDT ' + fmtU(state.usdt_micros || 0) + "（不可提现）</p>"
-      + "<p>这是本机试用，不计入统一账本。起始给你 10,000 模拟 USDT，在下面兑换成太空币再去买期权。</p>"
+      + "<p>这是本机试用，不计入统一账本。" + walletHint() + "</p>"
       + '<p class="muted">余额、持仓和流水只保存在这台手机的浏览器里。清掉浏览器数据或换一台手机，记录就没了。</p>'
       + "</section>"
       + renderExchange()
@@ -1900,6 +1916,18 @@
       + "<p>重置会把这台手机上的试用钱包、持仓和流水全部回到起点。不会影响已登录的统一账本。</p>"
       + '<button type="button" class="danger" data-action="reset-ask">重置试用</button>'
       + "</section>";
+  }
+
+  // Wallet copy follows what the account actually holds (new accounts start with USDT only,
+  // older ones keep their coins), so it never contradicts the balance above.
+  function walletHint() {
+    var coinsNow = state.client_cents || 0;
+    var usdt = state.usdt_micros || 0;
+    var hasCoins = coinsNow >= T.MIN_NOTIONAL_CENTS;
+    if (hasCoins && usdt <= 0) return "你的钱包里已经有太空币，可以直接去买期权，不用再兑换。";
+    if (hasCoins) return "你的钱包里已经有太空币，可以直接买期权；手里的模拟 USDT 也可以继续在下面兑换成太空币。";
+    if (usdt > 0) return "新开户送 10,000 模拟 USDT，先在下面兑换成太空币，再去买期权。";
+    return "太空币和模拟 USDT 都用完了。已有持仓平仓或到期后，钱会回到余额。";
   }
 
   function renderEvent(ev) {
@@ -2118,6 +2146,12 @@
     if (route.view === "guide") return renderGuide();
     if (route.view === "admin") return renderAdmin();
     return renderHome();
+  }
+
+  // Element.scrollTo(options) needs Chrome 61+; older Android WebViews / UC / X5 fall back to scrollLeft.
+  function scrollBoxTo(box, left) {
+    try { box.scrollTo({ left: left, behavior: "smooth" }); }
+    catch (err) { box.scrollLeft = left; }
   }
 
   function measureHead() {
@@ -2710,7 +2744,7 @@
     }
     if (action === "slide") {
       var box = document.getElementById("slides");
-      if (box) box.scrollTo({ left: Number(value) * box.clientWidth, behavior: "smooth" });
+      if (box) scrollBoxTo(box, Number(value) * box.clientWidth);
       return;
     }
     if (action === "clear-search") {
@@ -2806,6 +2840,66 @@
     sessionPending = false;
     render();
   });
+
+  // ---- phones: on-screen keyboard, device classes ----
+  // While a text field has focus the keyboard takes about 40 % of the screen, so the fixed bars
+  // (tab bar, pay dock, sticky header) are folded away and the field is scrolled into the middle.
+  (function mobileInputs() {
+    var root = document.documentElement;
+    var ua = navigator.userAgent || "";
+    if (/MicroMessenger/i.test(ua)) root.classList.add("is-wechat");
+    if (/HuaweiBrowser|HMSCore|HarmonyOS/i.test(ua)) root.classList.add("is-huawei");
+    if (/Android/i.test(ua)) root.classList.add("is-android");
+    if (/iPhone|iPad|iPod/i.test(ua)) root.classList.add("is-ios");
+    // low-end phones: no blur on the fixed bars (costly to repaint)
+    try {
+      if ((navigator.deviceMemory && navigator.deviceMemory <= 2) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4)) root.classList.add("lite");
+    } catch (ignore) { /* ignore */ }
+
+    function isTextField(el) {
+      if (!el) return false;
+      if (el.tagName === "TEXTAREA") return true;
+      if (el.tagName !== "INPUT") return false;
+      return !/^(button|checkbox|radio|range|submit|reset|file|image|color)$/i.test(el.type || "text");
+    }
+    var kbdTimer = null;
+    function center(el) {
+      try { el.scrollIntoView({ block: "center", inline: "nearest" }); }
+      catch (err) { try { el.scrollIntoView(false); } catch (ignore) { /* ignore */ } }
+    }
+    document.addEventListener("focusin", function (event) {
+      var el = event.target;
+      if (!isTextField(el)) return;
+      clearTimeout(kbdTimer);
+      root.classList.add("kbd");
+      // the keyboard animates in; centre the field after it has (re)sized the viewport
+      setTimeout(function () { if (document.activeElement === el) center(el); }, 120);
+      setTimeout(function () { if (document.activeElement === el) center(el); }, 420);
+    });
+    document.addEventListener("focusout", function () {
+      clearTimeout(kbdTimer);
+      kbdTimer = setTimeout(function () {
+        if (!isTextField(document.activeElement)) root.classList.remove("kbd");
+      }, 150);
+    });
+    // Chrome 108+ may overlay the keyboard instead of resizing: keep the focused field above it
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", function () {
+        var el = document.activeElement;
+        if (isTextField(el) && root.classList.contains("kbd")) setTimeout(function () { center(el); }, 60);
+      });
+    }
+    // Older WebViews (no visualViewport) and Firefox resize the layout viewport instead
+    window.addEventListener("resize", function () {
+      var el = document.activeElement;
+      if (isTextField(el) && root.classList.contains("kbd")) setTimeout(function () { center(el); }, 80);
+    });
+    // "完成 / 前往" on the keyboard closes it for the amount fields
+    document.addEventListener("keydown", function (event) {
+      var el = event.target;
+      if (event.key === "Enter" && el && (el.id === "ex-amount" || el.id === "notional")) el.blur();
+    });
+  })();
 
   // Read-only snapshot for QA / debugging. Does not change behaviour.
   window.__tkbQuotes = function () {
