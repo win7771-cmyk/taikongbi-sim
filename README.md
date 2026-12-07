@@ -132,6 +132,12 @@ npm ci --prefix server
 node --test tests/test_ledger.cjs tests/test_api.cjs tests/test_sql_fn.cjs tests/test_formula_shared.cjs tests/test_bots.cjs tests/test_edge_logic.cjs
 ```
 
+## 排行榜
+
+- 权益 = 可用余额 + 未平仓仓位的**当前价值**（与持仓页 / 提前平仓相同的期权公式，利率 0，不含 8% 加价）。价格和波动率用服务器行情（`app.mark_quotes`，约每 5 分钟刷新；取不到时退回名单收盘价）。
+- 盈亏 = 权益 − 开户 1,000,000。里面既有已经兑现的（手续费、到期或提前平仓的盈亏），也有还没平仓的浮动盈亏。没交易过的账户盈亏为 0。
+- 持仓列是未平仓笔数。榜上会标明「按实时市值，X 分钟前更新」。
+
 ## 提前平仓（立即平仓）
 
 - 持仓卡片上的「立即平仓」按**当前价值**卖回给系统：期权公式（利率 0）算出的价值，**不含** 8% 加价；价格和波动率由服务器取（Edge Function `close_position` 现取腾讯行情，σ 取 `app.universe`），从不用客户端传来的数。

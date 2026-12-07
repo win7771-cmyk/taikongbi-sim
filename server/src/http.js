@@ -159,7 +159,7 @@ function createServer(db, opts) {
       }
       if (req.method === "GET" && path === "/leaderboard") {
         const board = await ledger.leaderboard(db);
-        return send(res, 200, { ok: true, leaderboard: board }, origin);
+        return send(res, 200, { ok: true, leaderboard: board, board_meta: board.meta || {} }, origin);
       }
 
       const payload = auth.requireUser(req, process.env.JWT_SECRET);

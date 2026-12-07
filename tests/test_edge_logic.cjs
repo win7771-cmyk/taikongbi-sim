@@ -211,3 +211,42 @@ test("close_position Edge handler: closed market → 409, open market sends serv
   assert.equal(sent.p_user_id, "00000000-0000-4000-8000-000000000001");
   assert.equal(sent.p_close.as_of, undefined);
 });
+
+test("refresh_board Edge handler upserts server prices and ignores a missing symbol", async () => {
+  const { handleRefreshBoard } = await import(pathToFileURL(path.join(__dirname, "..", "supabase", "functions", "refresh_board", "index.js")).href);
+  process.env.SUPABASE_URL = process.env.SUPABASE_URL || "https://example.supabase.co";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || "test-key";
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    const name = String(url).split("/rpc/")[1] || "";
+    const body = init && init.body ? JSON.parse(init.body) : {};
+    calls.push({ name, body, url: String(url) });
+    if (name === "leaderboard_symbols") {
+      return new Response(JSON.stringify([
+        { symbol: "600519.SS", market: "CN" },
+        { symbol: "AAPL", market: "US" },
+      ]), { status: 200 });
+    }
+    if (name === "upsert_mark_quotes") return new Response(JSON.stringify({ ok: true, upserted: (body.p_quotes || []).length }), { status: 200 });
+    throw new Error("unexpected " + url);
+  };
+  const req = new Request("https://example.com/refresh_board", {
+    method: "POST",
+    headers: { Authorization: "Bearer test-key" },
+  });
+  const res = await handleRefreshBoard(req, {
+    fetchImpl,
+    ticks: { sh600519: { price: 1516.4, prev: 1513, time: "2026-12-07T05:00:00Z", source: "tencent" } },
+  });
+  assert.equal(res.status, 200);
+  const json = await res.json();
+  assert.equal(json.ok, true);
+  assert.equal(json.symbols, 2);
+  assert.equal(json.quoted, 1);
+  const sent = calls.find((c) => c.name === "upsert_mark_quotes").body.p_quotes;
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].symbol, "600519.SS");
+  assert.equal(sent[0].price, 1516.4);
+  const denied = await handleRefreshBoard(new Request("https://example.com/refresh_board", { method: "POST" }), { fetchImpl, ticks: {} });
+  assert.equal(denied.status, 401);
+});

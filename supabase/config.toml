@@ -23,3 +23,6 @@ verify_jwt = false
 
 [functions.close_position]
 verify_jwt = true
+
+[functions.refresh_board]
+verify_jwt = false
