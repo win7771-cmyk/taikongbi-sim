@@ -383,3 +383,69 @@ test("exchange Edge handler: auth, preview, request id, forwards to tk_exchange,
   assert.equal(changed.status, 409);
   assert.equal((await changed.json()).code, "PRICE_CHANGED");
 });
+
+test("T-11 place_order maps a database risk-limit rejection to 422 RISK_LIMIT with the Chinese message", async () => {
+  const { handlePlaceOrder } = await loadHandler();
+  const market = { underlyings: [{ symbol: "600519.SS", name: "贵州茅台", market: "CN", sigma: 0.24, sigma_source: "rv", price: 1500, prev_close: 1490 }] };
+  const req = new Request("https://example.com/place_order", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + tokenFor({ sub: "00000000-0000-4000-8000-000000000001", role: "authenticated" }) },
+    body: JSON.stringify({ symbol: "600519.SS", side: "call", tenor: 15, notional_cents: 10000 * 100 }),
+  });
+  const saved = [process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY];
+  process.env.SUPABASE_URL = "https://db.test";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "test-only";
+  try {
+    const fetchImpl = async (url) => {
+      assert.match(String(url), /rpc\/place_order$/);
+      return new Response(JSON.stringify({ code: "P0422", message: "该股票平台总敞口已满，请换一只或稍后再试", details: "RISK_LIMIT:SYMBOL_FULL", hint: "0" }), { status: 400 });
+    };
+    const res = await handlePlaceOrder(req, { market, priceBySymbol: { "600519.SS": 1500 }, fetchImpl });
+    assert.equal(res.status, 422);
+    const body = await res.json();
+    assert.equal(body.code, "RISK_LIMIT");
+    assert.equal(body.limit, "SYMBOL_FULL");
+    assert.equal(body.error, "该股票平台总敞口已满，请换一只或稍后再试");
+  } finally {
+    process.env.SUPABASE_URL = saved[0] || "";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = saved[1] || "";
+  }
+});
+
+test("T-11 run_bots respects risk limits: skips a full symbol, shrinks to the room left, never error-loops", async () => {
+  const { handleRunBots } = await import(pathToFileURL(path.join(__dirname, "..", "supabase", "functions", "run_bots", "index.js")).href);
+  const market = { underlyings: [{ symbol: "600519.SS", name: "茅台", market: "CN", price: 1500, prev_close: 1480, sigma: 0.22, sigma_source: "test" }] };
+  const bots = [];
+  for (let i = 1; i <= 10; i++) {
+    bots.push({ bot_id: "bot" + String(i).padStart(2, "0"), user_id: "00000000-0000-5000-a000-" + String(i).padStart(12, "0"),
+      markets: ["CN"], sides: ["call"], tenors: [15], bias: "always_call", notional_lo: 8000, notional_hi: 8000,
+      max_open: 6, max_new_per_run: 1, open_count: 0, balance_cents: 100000000 });
+  }
+  const runtime = { ok: true, enabled: true, as_of: "2026-12-07T01:30:00Z", open_markets: ["CN"], total: 10, batch_size: 10,
+    rotate: true, trade_probability: 1, max_place_per_tick: 10, bots };
+  const run = async (risk) => {
+    const placed = [];
+    const res = await handleRunBots(new Request("https://example.test/run_bots", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + tokenFor({ role: "service_role" }), "Content-Type": "application/json" },
+      body: JSON.stringify({ as_of: "2026-12-07T01:30:00Z", offset: 0, limit: 10 }),
+    }), {
+      runtime, market, priceBySymbol: { "600519.SS": 1500 },
+      rpc: async (name, args) => {
+        if (name === "risk_snapshot") return risk;
+        if (name === "place_order") { placed.push(args.p_order.notional_cents); return { ok: true, account: { balance_cents: 90000000 } }; }
+        if (name === "close_position") return { ok: true };
+        return runtime;
+      },
+    });
+    return { body: await res.json(), placed };
+  };
+  const full = await run({ enabled: true, single_order_cents: 8000000, user_open_cents: 20000000, symbol_open_cents: 5000000,
+    symbols: { "600519.SS": 4995000 }, users: {} });
+  assert.equal(full.placed.length, 0, "a full symbol gets no orders");
+  assert.ok(full.body.risk_skips >= 1);
+  const some = await run({ enabled: true, single_order_cents: 8000000, user_open_cents: 20000000, symbol_open_cents: 5000000,
+    symbols: { "600519.SS": 4500000 }, users: {} });
+  assert.ok(some.placed.length >= 1);
+  assert.ok(some.placed.reduce((a, b) => a + b, 0) <= 500000, "bots together stay inside the room left: " + some.placed);
+});
