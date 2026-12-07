@@ -794,6 +794,17 @@ test("T-11 bots: the further the price is below base, the more each bot leans to
   assert.ok(below.pBuy > flat.pBuy && flat.pBuy > above.pBuy, JSON.stringify({ below, flat, above }));
   assert.ok(below.buyShare > 0.65, "most bots buy a 3 % discount: " + below.buyShare);
   assert.ok(above.buyShare < 0.4, "most bots sell a 3 % premium: " + above.buyShare);
+  // USDT-starved bots (most live bots hold < 5 USDT) must not net-sell a discount just to raise cash
+  // like the live book: about 2/3 of bots hold no USDT, the rest about 150 USDT each
+  await db.query("UPDATE app.accounts SET usdt_micros = CASE WHEN abs(hashtext(user_id::text)) % 3 = 0 THEN 150000000 ELSE 0 END WHERE user_id IN (SELECT app.bot_user_id(bot_id) FROM app.bot_roster)");
+  await db.query("UPDATE app.tk_market_state SET pressure_usdt = $1, pressure_at = now() WHERE id = 1", [-11000]);
+  let bu = 0, su = 0;
+  for (let i = 0; i < 6; i++) {
+    await db.query("SELECT setseed($1)", [0.2 + i / 10]);
+    const r = ledger.asObj((await q1(db, "SELECT app.bot_exchange_tick(300, true) AS r")).r);
+    for (const d of r.done) { if (d.side === "buy") bu += Number(d.usdt); else su += Number(d.usdt); }
+  }
+  assert.ok(bu > 3 * su, "below base, starved bots clearly net-buy (sells shrink, no dumping for cash): buy " + bu + " vs sell " + su);
   await db.query("UPDATE app.settings SET value = 'legacy' WHERE key = 'bot_exchange_mode'");
   const legacy = ledger.asObj((await q1(db, "SELECT app.bot_exchange_tick(30, true) AS r")).r);
   assert.equal(legacy.mode, "legacy");
