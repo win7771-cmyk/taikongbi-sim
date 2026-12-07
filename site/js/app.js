@@ -2278,6 +2278,15 @@
     }, 50);
   }
 
+  // Supabase returns English auth errors; show them in Chinese.
+  function authErrText(msg, fallback) {
+    var m = String(msg || "");
+    if (/rate limit|too many|seconds/i.test(m)) return "登录邮件发得太频繁，请过一会儿再试（免费邮箱每小时只能发两封）。不登录也可以先试用。";
+    if (/expired|invalid|not found/i.test(m)) return "登录链接或验证码已失效，请重新发送一封登录邮件";
+    if (/email/i.test(m) && /valid|format/i.test(m)) return "邮箱格式不对，请检查后再试";
+    return m && !/^[\x00-\x7F]+$/.test(m) ? m : (fallback || "发送失败") + (m ? "（" + m + "）" : "");
+  }
+
   async function submitAuth() {
     if (!authStep) return;
     if (authStep.stage === "email") {
@@ -2295,7 +2304,7 @@
       try {
         var started = await TKB_API.startOtp(email);
         if (started.status !== 200 || !started.json.ok) {
-          toast((started.json && started.json.error) || "发送失败");
+          toast(authErrText(started.json && started.json.error, "发送失败"));
           return;
         }
         markOtpSent();
@@ -2310,7 +2319,7 @@
         var codeInput = document.getElementById("auth-code");
         if (codeInput) codeInput.focus();
       } catch (err) {
-        toast(err.message || "发送失败");
+        toast(authErrText(err.message, "发送失败"));
       } finally {
         authSending = false;
         busy = false;
@@ -2327,7 +2336,7 @@
     try {
       var verified = await TKB_API.verifyOtp(authStep.email, code);
       if (verified.status !== 200 || !verified.json.token) {
-        toast((verified.json && verified.json.error) || "登录失败");
+        toast(authErrText(verified.json && verified.json.error, "登录失败"));
         return;
       }
       var me = await TKB_API.me();
@@ -2343,7 +2352,7 @@
       render();
       toast(verified.json.created ? "欢迎！已送你 10,000 模拟 USDT，去钱包兑换成太空币再买期权" : "欢迎回来");
     } catch (err) {
-      toast(err.message || "登录失败");
+      toast(authErrText(err.message, "登录失败"));
     } finally {
       busy = false;
       if (confirm && authStep && authStep.stage === "code") {
