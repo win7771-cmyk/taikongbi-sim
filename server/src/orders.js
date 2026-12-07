@@ -11,6 +11,13 @@ function todayBeijing(now) {
   return bj.toISOString().slice(0, 10);
 }
 
+const PRICE_TOLERANCE = 0.005;
+function pricesMoved(a, b, tol) {
+  const t = tol == null ? PRICE_TOLERANCE : tol;
+  if (!(a > 0) || !(b > 0)) return a !== b;
+  return Math.abs(a - b) / Math.max(a, b) > t;
+}
+
 function pricesDiffer(a, b) {
   if (!(a > 0) || !(b > 0)) return a !== b;
   return Math.abs(a - b) / Math.max(a, b) > 1e-6 && Math.abs(a - b) >= 5e-5;
@@ -91,7 +98,7 @@ async function placeOrder(db, userId, body, opts) {
   const tenor = Number(body.tenor);
   const notional = Number(body.notional_cents);
   const previewed = await preview(body.symbol, side, tenor, notional, opts);
-  if (body.expected_price != null && pricesDiffer(Number(body.expected_price), previewed.price)) {
+  if (body.expected_price != null && pricesMoved(Number(body.expected_price), previewed.price)) {
     throw fail(409, "价格已更新，请确认后再支付", { code: "PRICE_CHANGED", preview: previewed });
   }
 
@@ -115,7 +122,7 @@ async function placeOrder(db, userId, body, opts) {
         tick_time: previewed.price_time,
         opened_on: previewed.opened_on,
         expiry_date: previewed.expiry_date,
-        expected_price: body.expected_price,
+        expected_price: body.expected_price != null ? previewed.price : null,
       }),
     ]);
     const r = ledger.asObj(rows[0].r);
@@ -143,4 +150,4 @@ async function placeOrder(db, userId, body, opts) {
   }
 }
 
-module.exports = { todayBeijing, pricesDiffer, preview, placeOrder, resolveQuote, buildQuote };
+module.exports = { todayBeijing, pricesDiffer, pricesMoved, PRICE_TOLERANCE, preview, placeOrder, resolveQuote, buildQuote };

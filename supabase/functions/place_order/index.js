@@ -1,6 +1,6 @@
 import { CORS, json } from "../_shared/cors.js";
 import { env, rpc, userFromJwt, isServiceRole } from "../_shared/supabase.js";
-import { buildQuote, findUnderlying, livePrice, loadMarket, pricesDiffer } from "../_shared/formula.js";
+import { buildQuote, findUnderlying, livePrice, loadMarket, pricesMoved } from "../_shared/formula.js";
 import { universeUnderlying } from "../_shared/universe.js";
 
 const US_MAX_TICK_AGE_MIN = 45;
@@ -62,7 +62,7 @@ export async function handlePlaceOrder(req, opts) {
   try {
     const resolved = await resolveMarketAndTick(body.symbol, Object.assign({}, options, { previewOnly }));
     const previewed = buildQuote(resolved.underlying, resolved.tick, side, tenor, notional);
-    if (body.expected_price != null && pricesDiffer(Number(body.expected_price), previewed.price)) {
+    if (body.expected_price != null && pricesMoved(Number(body.expected_price), previewed.price)) {
       return json(409, {
         ok: false,
         error: "价格已更新，请确认后再支付",
@@ -93,7 +93,8 @@ export async function handlePlaceOrder(req, opts) {
         tick_time: previewed.price_time,
         opened_on: previewed.opened_on,
         expiry_date: previewed.expiry_date,
-        expected_price: body.expected_price,
+        // within tolerance: fill at the server price (premium is the same, only the strike moves)
+        expected_price: body.expected_price != null ? previewed.price : null,
       },
     }, options);
     return json(200, { ok: true, result, preview: previewed, quote: previewed.quote });

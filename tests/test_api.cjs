@@ -189,7 +189,7 @@ test("a changed expected price is returned for confirmation, not silently filled
       side: "put",
       tenor: 30,
       notional_cents: 10000 * 100,
-      expected_price: 1499,
+      expected_price: 1480,
     },
   });
   assert.equal(res.status, 409);
@@ -197,6 +197,18 @@ test("a changed expected price is returned for confirmation, not silently filled
   assert.equal(res.json.price, 1500);
   const me = await api("/me", { headers: authHeader(session.token) });
   assert.equal(me.json.positions.length, 0);
+});
+
+test("a tiny price move (under 0.5%) fills at the server price: same premium, strike = newest price", async () => {
+  const session = await login("tiny-move@example.com");
+  const res = await api("/orders", {
+    method: "POST",
+    headers: authHeader(session.token),
+    body: { symbol: "600519.SS", side: "call", tenor: 15, notional_cents: 10000 * 100, expected_price: 1497 },
+  });
+  assert.equal(res.status, 200, res.json.error);
+  assert.equal(res.json.position.strike, 1500);
+  assert.equal(res.json.identity, true);
 });
 
 test("expiry cron settles open positions and keeps the ledger balanced", async () => {
