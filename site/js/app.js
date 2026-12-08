@@ -24,6 +24,8 @@
   var exDraft = { side: "buy", amount: "" };
   var exBusy = false;
   var exConfirm = null;
+  // T-13: one request_id per order attempt; reused on retry so the server returns the first order instead of a duplicate.
+  var orderConfirm = null;
   var authStep = null;
   var sessionPending = false;
   var otpSentAt = 0;
@@ -1394,13 +1396,25 @@
   async function livePlace(p) {
     var btn = document.getElementById("submit-order");
     if (btn) { btn.disabled = true; btn.textContent = "正在下单…"; }
-    var res = await TKB_API.place({
-      symbol: p.underlying.symbol,
-      side: draft.side,
-      tenor: Number(draft.tenor),
-      notional_cents: p.notionalCents,
-      expected_price: p.underlying.price,
-    });
+    var okey = [p.underlying.symbol, draft.side, Number(draft.tenor), p.notionalCents].join("|");
+    if (!orderConfirm || orderConfirm.key !== okey) orderConfirm = { key: okey, id: newRequestId() };
+    var res;
+    try {
+      res = await TKB_API.place({
+        symbol: p.underlying.symbol,
+        side: draft.side,
+        tenor: Number(draft.tenor),
+        notional_cents: p.notionalCents,
+        expected_price: p.underlying.price,
+        request_id: orderConfirm.id,
+      });
+    } catch (netErr) {
+      // Network failed: the server may still have placed it. Keep the same request_id for the retry.
+      toast("网络不通，请再点一次支付；如果刚才已经下单成功，不会重复下单");
+      return;
+    }
+    res = res || {};
+    res.json = res.json || {};
     if (res.status === 409 && res.json.code === "PRICE_CHANGED") {
       var fresh = underlyingBySymbol(draft.symbol);
       if (fresh && res.json.price > 0) {
@@ -1420,6 +1434,7 @@
       return;
     }
     orderRiskErr = null;
+    orderConfirm = null;
     await refreshLive();
     await loadBoard();
     adminData = null;
