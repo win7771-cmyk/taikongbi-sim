@@ -1434,33 +1434,76 @@
       + "</div>"
       + '<p class="muted hint notional-hint">名义本金 = 你押注的那部分股票的市值。涨跌多少，就按这个金额的比例算盈亏。</p>';
     html += '<div class="step">③ 费用明细</div><section class="bill" id="bill"></section>';
-    html += '<div class="order-dock"><button type="button" class="primary submit" id="submit-order" data-action="submit-order">支付</button>'
+    html += '<div class="order-dock" id="order-dock"><button type="button" class="primary submit" id="submit-order" data-action="submit-order">支付</button>'
+      + '<div id="dock-risk"></div>'
       + '<p class="dock-note" id="dock-note"></p></div>';
     return html;
   }
 
   // Risk limits known on the client (from tk_market.risk). The server re-checks every order,
   // including the per-symbol platform total, which only it can see.
+  // T-15: trial mode (not logged in, local ledger) has no risk limits at all.
   var orderRiskErr = null;
+  function myOpenNotionalCents() {
+    return (state.positions || []).filter(function (x) { return x.status === "open"; })
+      .reduce(function (a, x) { return a + Number(x.notional_cents || 0); }, 0);
+  }
+  function riskUsageText(open, cap) {
+    return "已用 " + formatCoins(open) + " / 上限 " + formatCoins(cap) + "，还可开 " + formatCoins(Math.max(cap - open, 0)) + " 枚";
+  }
   function localRiskCheck(p) {
+    if (!isLive()) return null;
     var r = tkMarket && tkMarket.risk;
     if (!r || !r.enabled || !p || !p.underlying) return null;
     var n = Number(p.notionalCents || 0);
     if (r.single_order_cents > 0 && n > r.single_order_cents) {
-      return "单笔名义本金最多 " + formatCoins(r.single_order_cents) + " 枚，请调小金额";
+      return { code: "SINGLE_ORDER", msg: "单笔上限 " + formatCoins(r.single_order_cents) + " 枚，请调小金额", close: false };
     }
     if (r.user_open_cents > 0) {
-      var open = (state.positions || []).filter(function (x) { return x.status === "open"; })
-        .reduce(function (a, x) { return a + Number(x.notional_cents || 0); }, 0);
+      var open = myOpenNotionalCents();
       if (open + n > r.user_open_cents) {
-        var room = Math.max(r.user_open_cents - open, 0);
-        return room < 10000
-          ? "你的未到期名义本金合计已到上限 " + formatCoins(r.user_open_cents) + " 枚，等已有持仓到期或平仓后再开"
-          : "你的未到期名义本金合计最多 " + formatCoins(r.user_open_cents) + " 枚，现在最多还能开 " + formatCoins(room) + " 枚";
+        return { code: "USER_OPEN", msg: riskUsageText(open, r.user_open_cents), close: true };
       }
     }
-    if (orderRiskErr && orderRiskErr.key === p.underlying.symbol + ":" + n) return orderRiskErr.msg;
+    if (orderRiskErr && orderRiskErr.key === p.underlying.symbol + ":" + n) return orderRiskErr;
     return null;
+  }
+
+  // Rewrite the server's RISK_LIMIT rejection into the same clear wording.
+  function serverRiskError(json, p) {
+    var r = (tkMarket && tkMarket.risk) || {};
+    var limit = String((json && json.limit) || "");
+    var raw = (json && json.error) || "下单失败";
+    if (!limit) {
+      if (/单笔/.test(raw)) limit = "SINGLE_ORDER";
+      else if (/你的未到期/.test(raw)) limit = "USER_OPEN";
+      else if (/总敞口已满/.test(raw)) limit = "SYMBOL_FULL";
+      else if (/总敞口只剩/.test(raw)) limit = "SYMBOL_ROOM";
+    }
+    var sym = (p && p.underlying && p.underlying.name) || "该股票";
+    if (limit === "SINGLE_ORDER" && r.single_order_cents > 0) {
+      return { code: limit, msg: "单笔上限 " + formatCoins(r.single_order_cents) + " 枚，请调小金额", close: false };
+    }
+    if (limit === "USER_OPEN" && r.user_open_cents > 0) {
+      return { code: limit, msg: riskUsageText(myOpenNotionalCents(), r.user_open_cents), close: true };
+    }
+    if (limit === "SYMBOL_FULL") {
+      return { code: limit, msg: sym + " 平台敞口已满，请换一只或稍后再试", close: false };
+    }
+    if (limit === "SYMBOL_ROOM") {
+      var room = Number((json && json.room_cents) || 0);
+      return { code: limit, msg: sym + " 平台敞口只剩 " + formatCoins(room) + " 枚，请调小金额或换一只", close: false };
+    }
+    return { code: limit, msg: raw, close: false };
+  }
+
+  // The button lives in the fixed pay bar so it is never hidden behind it.
+  function syncRiskCloseButton(rk) {
+    var box = document.getElementById("dock-risk");
+    var dock = document.getElementById("order-dock");
+    var show = !!(rk && rk.close);
+    if (box) box.innerHTML = show ? '<button type="button" class="ghost risk-close" data-action="goto" data-value="positions">去平仓</button>' : "";
+    if (dock) dock.classList.toggle("has-risk-close", show);
   }
 
   function fillBill() {
@@ -1469,29 +1512,33 @@
     var note = document.getElementById("dock-note");
     if (!bill || !button) return;
     var p = orderPreview();
-    var rkErr = false;
+    var rk = null;
     if (!p.quote) {
+      syncRiskCloseButton(null);
       bill.innerHTML = '<p class="err">' + esc(p.error) + "</p>";
       button.disabled = true;
       button.textContent = sessionPending ? "正在登录…" : "支付";
       note.innerHTML = "";
       return;
     }
-    if (!p.error) {
-      var rk = localRiskCheck(p);
-      if (rk) { p.error = rk; rkErr = true; }
+    // T-15: a risk-limit reason is shown even when the balance is also short
+    if (!p.error || p.error.indexOf("余额不足") === 0) {
+      rk = localRiskCheck(p);
+      if (rk) p.error = rk.msg;
     }
+    syncRiskCloseButton(rk);
     var q = p.quote;
     var u = p.underlying;
     var call = draft.side === "call";
     var bePct = formatPct(p.be.pct);
     var overBalance = !!p.error && p.error.indexOf("余额不足") === 0;
-    if (p.error && (rkErr || (overBalance && q.totalCents > 5 * (state.client_cents || 0) && q.totalCents > 1e9))) {
+    if (p.error && (rk || (overBalance && q.totalCents > 5 * (state.client_cents || 0) && q.totalCents > 1e9))) {
       // way over the limit or the balance: show just the reason, not absurd premium figures
       bill.innerHTML = '<div class="bill-title">' + esc(u.name) + " · " + draft.tenor + "天" + sideLabel(draft.side) + "</div>"
         + '<div class="row"><span>名义本金</span><b id="bill-notional">' + coins(p.notionalCents) + "</b></div>"
         + '<p class="err">' + esc(p.error) + "</p>"
-        + '<p class="muted hint">金额超出可用额度，费用明细先不显示，调小后再看。</p>'
+        // T-15: the repeated "金额超出可用额度" line only for a balance shortage
+        + (overBalance && !rk ? '<p class="muted hint">金额超出可用额度，费用明细先不显示，调小后再看。</p>' : "")
         + (overBalance ? '<p class="ex-hint">太空币不够？你有 ' + esc(fmtU(state.usdt_micros || 0)) + ' 模拟 USDT，可以先换成太空币。<button type="button" class="ghost" data-action="goto-exchange">去兑换</button></p>' : "");
       button.disabled = true;
       button.textContent = sessionPending ? "正在登录…" : "支付";
@@ -1571,7 +1618,9 @@
     if (res.status !== 200 || !res.json.ok) {
       var msg = (res.json && res.json.error) || "下单失败";
       if (res.json && res.json.code === "RISK_LIMIT") {
-        orderRiskErr = { key: p.underlying.symbol + ":" + p.notionalCents, msg: msg };
+        var srk = serverRiskError(res.json, p);
+        msg = srk.msg;
+        orderRiskErr = { key: p.underlying.symbol + ":" + p.notionalCents, code: srk.code, msg: srk.msg, close: srk.close };
         loadTkMarket();
       }
       toast(msg);
@@ -1613,9 +1662,11 @@
         }
       }
       var p = orderPreview();
-      if (p.quote && !p.error) p.error = localRiskCheck(p);
+      var prk = null;
+      if (p.quote && !p.error) { prk = localRiskCheck(p); if (prk) p.error = prk.msg; }
       if (!p.quote || p.error) {
         toast(p.error || "现在不能下单");
+        if (prk) fillBill();
         return;
       }
       if (isLive()) {
