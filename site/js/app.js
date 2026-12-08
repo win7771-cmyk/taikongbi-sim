@@ -452,7 +452,7 @@
     html += exRow("价格影响", (impact > 0.00005 ? "+" : "") + pctTxt(impact, true), impCls,
       buy ? "这一笔自己把买入价推高了多少（已算进报价）" : "这一笔自己把卖出价压低了多少（已算进报价）");
     html += exRow("市场溢价", pctTxt(EX.premium(q.pressure_before), true) + " → " + pctTxt(EX.premium(q.pressure_after), true), "", "买多了往上、卖多了往下，最多 ±20%");
-    html += exRow("基础价（储备÷流通）", fmtPx(q.base_price) + " → " + fmtPx(q.base_after));
+    html += exRow("基础价", fmtPx(q.base_price) + " → " + fmtPx(q.base_after));
     html += exRow("成交均价（不含兑换费）", fmtPx(q.avg_price));
     // where the money goes
     if (buy) {
@@ -481,6 +481,93 @@
     return html;
   }
 
+  function premiumSpark(hist, w, h) {
+    var pts = (hist || []).filter(function (r) { return r && r[1] > 0 && r[2] > 0; });
+    if (pts.length < 2) return '<div class="spark-empty muted">溢价走势：兑换开始后会出现</div>';
+    var xs = pts.map(function (r) { return Number(r[0]); });
+    var ps = pts.map(function (r) { return Number(r[1]) / Number(r[2]) - 1; });
+    var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs);
+    var lim = Math.max(0.01, Math.max.apply(null, ps.map(Math.abs)) * 1.15);
+    function X(v) { return x1 > x0 ? ((v - x0) / (x1 - x0)) * (w - 4) + 2 : w / 2; }
+    function Y(v) { return h / 2 - (v / lim) * (h / 2 - 3); }
+    var d = pts.map(function (r, i) { return (i ? "L" : "M") + X(r[0]).toFixed(1) + " " + Y(ps[i]).toFixed(1); }).join(" ");
+    var last = ps[ps.length - 1];
+    return '<svg class="spark" viewBox="0 0 ' + w + " " + h + '" width="100%" height="' + h + '" preserveAspectRatio="none" aria-label="24 小时溢价走势">'
+      + '<path d="M2 ' + (h / 2) + " L" + (w - 2) + " " + (h / 2) + '" class="spark-base"/><path d="' + d + '" class="spark-mkt ' + (last > 0.0002 ? "up" : last < -0.0002 ? "down" : "flat") + '"/></svg>'
+      + '<div class="spark-legend muted"><span>虚线 = 0（市价 = 基础价）</span><span>刻度 ±' + (lim * 100).toFixed(1) + "%</span><span>近 24 小时</span></div>";
+  }
+
+  /** Live numbers for the pool page worked example and depth table (all from the same quote math as the exchange). */
+  function poolExample(m) {
+    var now = Date.now();
+    var asOf = m.as_of ? Date.parse(m.as_of) : now;
+    var x = EX.decay(Number(m.pressure_usdt || 0), asOf, now);
+    var res = Number(m.reserve_micros || 0), out = Number(m.outstanding_cents || 0), sp = EX.issueSpreadOf(m);
+    var buy = EX.quote("buy", 100 * 1000000, res, out, x, sp);
+    var back = buy.ok ? EX.quote("sell", buy.tk_cents, buy.reserve_after, buy.outstanding_after, buy.pressure_after, sp) : null;
+    var base = EX.basePrice(res, out);
+    var depth = [100, 1000, 10000, 100000].map(function (u) {
+      var b = EX.quote("buy", u * 1000000, res, out, x, sp);
+      var sCents = Math.floor(u / base * 100);
+      var sl = EX.quote("sell", sCents, res, out, x, sp);
+      return { usdt: u, buyImpact: b.ok ? b.slippage : 0, buyTk: b.ok ? b.tk_cents : 0, sellImpact: sl.ok ? sl.slippage : 0, sellOut: sl.ok ? sl.usdt_micros : 0, sellTk: sCents };
+    });
+    return { buy: buy, back: back, depth: depth };
+  }
+
+  function renderPool() {
+    var m = marketSnap();
+    var sp = tkSpot();
+    var hasData = Number(m.outstanding_cents || 0) > 0 || Number(m.reserve_micros || 0) > 0;
+    var vol = m.volume || {};
+    var vTotal = Number(vol.buy_usdt_micros || 0) + Number(vol.sell_usdt_micros || 0);
+    var sellNow = sp.price * (1 - 0.002);
+    var html = '<div class="pagebar"><h1>流动池</h1></div>'
+      + '<section class="panel tk-card">'
+      + '<div class="k">太空币币价（USDT / 枚）</div>'
+      + '<div class="tk-price">' + fmtPx(sp.price) + " " + changeChip(m.change) + "</div>"
+      + sparkline((m.history || []).length ? (m.history || []).concat([[Date.now(), sp.price, sp.base]]) : [], 320, 64)
+      + '<div class="stat-grid">'
+      + stat("储备 USDT", fmtU(m.reserve_micros))
+      + stat("在外流通太空币", coins(m.outstanding_cents || 0))
+      + stat("基础价", fmtPx(sp.base))
+      + stat("当前市场溢价", pctTxt(sp.premium, true))
+      + stat("现在买入价", fmtPx(sp.buy_price))
+      + stat("现在卖出价（扣费后）", fmtPx(sellNow))
+      + stat("24h 兑换", ((vol.trades) || 0) + " 笔")
+      + stat("24h 兑换额", fmtU(vTotal) + " USDT")
+      + stat("24h 买入 / 卖出", fmtU(vol.buy_usdt_micros || 0, false).replace(/\.\d+$/, "") + " / " + fmtU(vol.sell_usdt_micros || 0, false).replace(/\.\d+$/, ""))
+      + stat("系统库存", coins(m.treasury_cents || 0))
+      + "</div></section>";
+    html += '<h2 class="section">溢价走势</h2><section class="panel">' + premiumSpark(m.history, 320, 56)
+      + '<p class="muted">溢价 = 市场价 ÷ 基础价 − 1。最近买得多就往上，卖得多就往下，最多 ±20%，2 小时回落一半。</p></section>';
+    html += '<h2 class="section">怎么定价（一看就懂）</h2><section class="panel guide pool-rules">'
+      + "<h3>1. 基础价：池子里有多少钱</h3><p>基础价 = 储备 USDT ÷ 在外流通的太空币。储备越多、流通越少，每枚越值钱。系统库存里的币不算流通。</p>"
+      + "<h3>2. 市场溢价：最近谁在买</h3><p>最近净买入多，溢价为正，币价在基础价上面；净卖出多，溢价为负。最多 ±20%，压力每 2 小时自动减半。你这一笔自己也会推动溢价，所以单笔越大，成交均价越不划算（这就是“价格影响”）。</p>"
+      + "<h3>3. 买入价 = 基础价 × 1.01 × (1 + 正溢价)</h3><p>新币发行时比基础价高 " + (sp.issue_spread * 100).toFixed(sp.issue_spread * 100 % 1 ? 1 : 0) + "%（发行价差）。市场溢价为负时新币不打折。发行价差和兑换费都进储备，所以买得越多，基础价越高，老持有者受益。</p>"
+      + "<h3>4. 卖出价 = 基础价 × (1 + 溢价)，再扣 0.2% 兑换费</h3><p>卖出没有发行价差。钱从储备里付给你，兑换费留在储备。</p>"
+      + "<h3>5. 保护你</h3><p>兑换前页面会给出“最少收到”。成交那一刻如果到手低于它，系统不成交，你的钱和币都不动。也可以把容差调成 0.5% / 1% / 2%。</p>"
+      + "<h3>和币安 / PancakeSwap 的区别</h3><p>它们用 x × y = k 的自动做市曲线，大额靠曲线滑点。这里的价格由储备和净买卖压力决定，只有一个对手方（流动池），没有路由、没有 gas。你看到的“价格影响”已经包含在报价里，不会再额外收。</p></section>";
+    if (hasData) {
+      var ex = poolExample(m);
+      if (ex.buy && ex.buy.ok && ex.buy.tk_cents > 0 && ex.back && ex.back.ok) {
+        var paid = Number(ex.buy.gross_micros), got = Number(ex.back.usdt_micros), lost = paid - got;
+        html += '<h2 class="section">算一笔（按现在的实时数据）</h2><section class="panel pool-example">'
+          + "<p>用 <b>100 USDT</b> 买入，能换到 <b>" + coins(ex.buy.tk_cents) + "</b>（含 0.2% 兑换费 " + fmtU(ex.buy.fee_micros) + " USDT、发行价差 " + fmtU(ex.buy.spread_micros) + " USDT）。</p>"
+          + "<p>马上把这些币全部卖回，只能拿回 <b>" + fmtU(got) + " USDT</b>，比付出的少 <b>" + fmtU(lost) + " USDT</b>（" + pctTxt(lost / paid) + "）。</p>"
+          + '<p class="muted">少的这一点不是被谁拿走：发行价差 + 来回两次 0.2% 兑换费 + 市场溢价与价格影响（现在溢价为负时，卖出价低于基础价），全部留在储备池里，是你为“立刻成交”付的价格。之后只要有人净买入，基础价会因此抬高。</p></section>';
+      }
+      html += '<h2 class="section">单笔多大会推动多少价格</h2><section class="panel pool-depth">'
+        + '<div class="pd-row pd-head"><span>金额</span><span>买入价格影响</span><span>卖出价格影响</span></div>'
+        + ex.depth.map(function (d) {
+          return '<div class="pd-row"><span>' + d.usdt.toLocaleString("zh-CN") + ' U</span><span>' + pctTxt(d.buyImpact, true) + "</span><span>" + pctTxt(d.sellImpact, true) + "</span></div>";
+        }).join("")
+        + '<p class="muted">卖出按“同等价值”的币数估算。24h 成交量不等于深度；这里看的是“这一笔会让价格走多远”。</p></section>';
+    }
+    html += '<section class="card"><button type="button" class="primary" data-action="goto-exchange">去兑换</button></section>';
+    return html;
+  }
+
   function renderExchange() {
     var buy = exDraft.side === "buy";
     var sp = tkSpot();
@@ -500,6 +587,7 @@
       + "</div>"
       + '<div class="bill ex-bill" id="ex-bill">' + renderExchangeBill() + "</div>"
       + '<button type="button" class="primary ex-go" id="ex-go" data-action="ex-submit">' + (buy ? "确认买入太空币" : "确认卖出换 USDT") + "</button>"
+      + '<button type="button" class="ghost ex-pool-link" data-action="goto-pool">流动池规则与实时数据 ›</button>'
       + '<p class="muted">USDT 是模拟币，不可提现，也不能换成真钱。只有太空币能在市场上买期权。'
       + (isLive() ? "兑换记在统一账本，服务器按成交那一刻的币价算；到手低于“最少收到”就不成交，请你重新确认。" : "试用兑换只算在这台手机上，不入总账、不影响真实币价。")
       + "</p></section>";
@@ -841,7 +929,7 @@
         tenor: parts[3] === "30" ? 30 : parts[3] === "15" ? 15 : null,
       };
     }
-    if (["positions", "wallet", "dash", "guide", "admin"].indexOf(parts[0]) !== -1) return { view: parts[0] };
+    if (["positions", "wallet", "dash", "guide", "admin", "pool"].indexOf(parts[0]) !== -1) return { view: parts[0] };
     return { view: "home" };
   }
 
@@ -2144,6 +2232,7 @@
   // ---------- shell ----------
   function navTab() {
     if (route.view === "home" || route.view === "market" || route.view === "order") return "home";
+    if (route.view === "pool") return "wallet";
     return route.view;
   }
 
@@ -2204,6 +2293,7 @@
     if (route.view === "order") return renderOrder();
     if (route.view === "positions") return renderPositions();
     if (route.view === "wallet") return renderWallet();
+    if (route.view === "pool") return renderPool();
     if (route.view === "dash") return renderDash();
     if (route.view === "guide") return renderGuide();
     if (route.view === "admin") return renderAdmin();
@@ -2770,6 +2860,7 @@
       setTimeout(function () { var ex = document.getElementById("exchange"); if (ex) ex.scrollIntoView({ block: "start" }); }, 60);
       return;
     }
+    if (action === "goto-pool") { go("pool"); window.scrollTo(0, 0); return; }
     if (action === "ex-side") {
       exDraft.side = value === "sell" ? "sell" : "buy";
       exDraft.amount = "";
@@ -2896,7 +2987,7 @@
     if (document.hidden) return;
     loadTkMarket().then(function () {
       renderHeader();
-      if (route.view === "dash") render();
+      if (route.view === "dash" || route.view === "pool") render();
       else if (route.view === "wallet") {
         var ae = document.activeElement;
         if (ae && ae.id === "ex-amount") refreshExchangeBill(); else render();
