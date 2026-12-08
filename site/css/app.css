@@ -1252,3 +1252,9 @@ html.kbd { --head-h: 0px !important; }
 .order-dock .risk-close { flex: 0 0 auto; min-height: 48px; padding: 6px 18px; white-space: nowrap; }
 .order-dock.has-risk-close .dock-note { display: none; }
 .no-flex-gap .order-dock.has-risk-close .risk-close { margin-left: 10px; }
+
+/* T-16: 320px logged-in header — a long email in #nav-label kept its min-content width and pushed the balance / 退出 off the right edge */
+.topbar > .brand-wrap { min-width: 0; flex: 1 1 auto; }
+.brand-wrap > div { min-width: 0; }
+#nav-label { min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+.topbar > .balance-wrap { flex: 0 0 auto; }
