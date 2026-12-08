@@ -406,32 +406,78 @@
     return { error: err, quote: q };
   }
 
+  var exTol = (function () {
+    try { var v = Number(localStorage.getItem("tkb-ex-tol")); if (v === 0.005 || v === 0.01 || v === 0.02) return v; } catch (e) { /* private mode */ }
+    return 0.005;
+  })();
+
+  /** Minimum received for the current quote: buy = TK cents, sell = USDT micros. */
+  function exMinOut(q) {
+    return Math.floor((q.side === "buy" ? q.tk_cents : q.usdt_micros) * (1 - exTol));
+  }
+
+  function pctTxt(x, signed) {
+    var v = Number(x) * 100;
+    if (Math.abs(v) < 0.005) return signed ? "0.00%" : "0%";
+    return (signed ? (v >= 0 ? "+" : "−") : "") + Math.abs(v).toFixed(2) + "%";
+  }
+
+  function exRow(label, val, cls, hint) {
+    return '<div class="row ex-r"><span>' + label + (hint ? '<small class="ex-h">' + hint + "</small>" : "") + '</span><b class="' + (cls || "") + '">' + val + "</b></div>";
+  }
+
   function renderExchangeBill() {
     var pv = exPreview();
     var q = pv.quote;
     if (!q) return '<p class="muted">' + esc(pv.error || (exDraft.side === "buy" ? "输入要花多少 USDT，下面会算出能换多少太空币。" : "输入要卖多少太空币，下面会算出能拿回多少 USDT。")) + "</p>";
-    var html = "";
-    if (q.side === "buy") {
-      html += '<div class="row"><span>预计得到</span><b>' + coins(q.tk_cents) + "</b></div>";
-      html += '<div class="row"><span>支付</span><b>' + fmtU(q.gross_micros) + " USDT</b></div>";
+    var buy = q.side === "buy";
+    var impact = Number(q.slippage) || 0;
+    var impCls = Math.abs(impact) > 0.03 ? "err" : (Math.abs(impact) > 0.01 ? "warn" : "");
+    var gross = Number(q.gross_micros), fee = Number(q.fee_micros);
+    var html = '<div class="ex-recv"><small>' + (buy ? "预计收到" : "预计拿回") + '</small><b>'
+      + (buy ? coins(q.tk_cents) : fmtU(q.usdt_micros) + " USDT") + "</b></div>";
+    // rate (all-in: fees included)
+    var tkCoins = q.tk_cents / 100;
+    if (tkCoins > 0) {
+      var allin = (buy ? gross : Number(q.usdt_micros)) / 1000000 / tkCoins;
+      html += exRow("汇率（含所有费用）", "1 枚 ≈ " + fmtPx(allin) + " USDT");
+      html += exRow("", "1 USDT ≈ " + (1 / allin).toLocaleString("zh-CN", { maximumFractionDigits: 2 }) + " 枚", "ex-sub");
+    }
+    html += exRow("最少收到", (buy ? coins(exMinOut(q)) : fmtU(exMinOut(q)) + " USDT"), "ex-min",
+      "成交时若到手低于它，系统不成交，钱币不动");
+    html += '<div class="ex-tol"><span>价格保护（容差）</span>'
+      + [[0.005, "0.5%"], [0.01, "1%"], [0.02, "2%"]].map(function (t) {
+        return '<button type="button" class="' + (exTol === t[0] ? "on" : "") + '" data-action="ex-tol" data-value="' + t[0] + '">' + t[1] + "</button>";
+      }).join("") + "</div>";
+    html += exRow("价格影响", (impact > 0.00005 ? "+" : "") + pctTxt(impact, true), impCls,
+      buy ? "这一笔自己把买入价推高了多少（已算进报价）" : "这一笔自己把卖出价压低了多少（已算进报价）");
+    html += exRow("市场溢价", pctTxt(EX.premium(q.pressure_before), true) + " → " + pctTxt(EX.premium(q.pressure_after), true), "", "买多了往上、卖多了往下，最多 ±20%");
+    html += exRow("基础价（储备÷流通）", fmtPx(q.base_price) + " → " + fmtPx(q.base_after));
+    html += exRow("成交均价（不含兑换费）", fmtPx(q.avg_price));
+    // where the money goes
+    if (buy) {
+      var baseVal = Math.floor(q.tk_cents * q.base_price * 10000);
+      var spread = Number(q.spread_micros) || 0;
+      var prem = Math.max(gross - fee - spread - baseVal, 0);
+      html += '<div class="ex-split"><div class="ex-split-t">你付的 ' + fmtU(gross) + " USDT 去哪了</div>"
+        + exRow("币本身按基础价值", fmtU(baseVal))
+        + (q.issue_spread > 0 ? exRow("发行价差 " + pctTxt(q.issue_spread) + "（进储备）", fmtU(spread)) : "")
+        + exRow("市场溢价 + 价格影响（进储备）", fmtU(prem))
+        + exRow("兑换费 0.2%（进储备）", fmtU(fee)) + "</div>";
+      html += '<p class="muted ex-note">路由：直接和流动池成交，没有别的路径，也没有网络费。新币发行价 = 基础价 +' + pctTxt(q.issue_spread) + "。"
+        + (q.floored ? "现在市场价低于基础价，但新币不打折，最低按发行价。" : "") + "</p>";
     } else {
-      html += '<div class="row"><span>预计拿回</span><b>' + fmtU(q.usdt_micros) + " USDT</b></div>";
-      html += '<div class="row"><span>卖出</span><b>' + coins(q.tk_cents) + "</b></div>";
-    }
-    if (q.side === "buy" && q.issue_spread > 0) {
-      html += '<div class="row"><span>发行价（基础价 +' + (q.issue_spread * 100).toFixed(q.issue_spread * 100 % 1 ? 1 : 0) + '%）</span><b>' + fmtPx(q.issue_price) + "</b></div>";
-    }
-    html += '<div class="row"><span>成交均价</span><b>' + fmtPx(q.avg_price) + "</b></div>"
-      + (q.side === "buy" && q.spread_micros > 0 ? '<div class="row"><span>比基础价多付（进储备）</span><b>' + fmtU(q.spread_micros) + " USDT</b></div>" : "")
-      + '<div class="row"><span>' + (q.side === "buy" ? "滑点（比现在买入价）" : "滑点（比现在市场价）") + '</span><b class="' + (Math.abs(q.slippage) > 0.01 ? "warn" : "") + '">' + (q.slippage >= 0 ? "+" : "") + (q.slippage * 100).toFixed(2) + "%</b></div>"
-      + '<div class="row"><span>兑换费 0.2%</span><b>' + fmtU(q.fee_micros) + " USDT</b></div>"
-      + '<div class="row"><span>成交后市场价</span><b>' + fmtPx(q.spot_after) + "</b></div>";
-    if (q.side === "buy" && q.issue_spread > 0) {
-      html += '<p class="muted ex-note">新币发行价比基础价高 ' + (q.issue_spread * 100).toFixed(q.issue_spread * 100 % 1 ? 1 : 0) + "%，差价进储备推高币价。"
-        + (q.floored ? "现在市场价低于基础价，但新币不打折，最低按发行价；市场折价只影响卖出。" : "") + "</p>";
+      var baseVal2 = Math.floor(q.tk_cents * q.base_price * 10000);
+      html += '<div class="ex-split"><div class="ex-split-t">卖出 ' + coins(q.tk_cents) + " 的结算</div>"
+        + exRow("币按基础价值", fmtU(baseVal2))
+        + exRow("市场溢价 + 价格影响", fmtU(gross - baseVal2, true))
+        + exRow("兑换费 0.2%（留在储备）", "−" + fmtU(fee))
+        + exRow("到手", fmtU(q.usdt_micros) + " USDT", "ex-min") + "</div>";
+      html += '<p class="muted ex-note">路由：直接和流动池成交，没有别的路径，也没有网络费。卖出按市场价（基础价 ×（1+溢价）），再扣 0.2% 兑换费。</p>';
     }
     if (pv.error) html += '<p class="err">' + esc(pv.error) + "</p>";
-    else if (Math.abs(q.slippage) > 0.03) html += '<p class="warn">这一笔比较大，滑点超过 3%，可以分几次换。</p>';
+    else if (Math.abs(impact) > 0.03) html += '<p class="err">价格影响超过 3%，这一笔很大。建议分几次换。</p>';
+    else if (Math.abs(impact) > 0.01) html += '<p class="warn">价格影响超过 1%，可以分几次换。</p>';
     return html;
   }
 
@@ -455,7 +501,7 @@
       + '<div class="bill ex-bill" id="ex-bill">' + renderExchangeBill() + "</div>"
       + '<button type="button" class="primary ex-go" id="ex-go" data-action="ex-submit">' + (buy ? "确认买入太空币" : "确认卖出换 USDT") + "</button>"
       + '<p class="muted">USDT 是模拟币，不可提现，也不能换成真钱。只有太空币能在市场上买期权。'
-      + (isLive() ? "兑换记在统一账本，服务器按成交那一刻的币价算；和你看到的价差超过 1% 会请你再确认。" : "试用兑换只算在这台手机上，不入总账、不影响真实币价。")
+      + (isLive() ? "兑换记在统一账本，服务器按成交那一刻的币价算；到手低于“最少收到”就不成交，请你重新确认。" : "试用兑换只算在这台手机上，不入总账、不影响真实币价。")
       + "</p></section>";
     return html;
   }
@@ -487,13 +533,14 @@
     try {
       if (isLive()) {
         if (!exConfirm || exConfirm.side !== exDraft.side || exConfirm.amount !== amt) exConfirm = { side: exDraft.side, amount: amt, id: newRequestId() };
-        var body = { side: exDraft.side, expected_price: q.avg_price, request_id: exConfirm.id };
+        var body = { side: exDraft.side, expected_price: q.avg_price, min_out: exMinOut(q), request_id: exConfirm.id };
         if (exDraft.side === "buy") body.usdt_micros = amt; else body.tk_cents = amt;
         var res = await TKB_API.exchange(body);
         if (res.status === 409 && res.json && res.json.code === "PRICE_CHANGED") {
           if (res.json.market) mergeMarket(res.json.market);
           exConfirm = null;
-          toast("币价刚变了，新均价 " + fmtPx(res.json.quote && res.json.quote.avg_price) + "，看一眼再确认");
+          var nq = res.json.quote || {};
+          toast("币价刚变了：按新报价" + (nq.side === "buy" ? "只能换到 " + formatCoins(nq.tk_cents) + " 枚" : "只能拿回 " + fmtU(nq.usdt_micros) + " USDT") + "，低于最少收到，没有成交。请看一眼再确认");
           return;
         }
         if (res.status !== 200 || !res.json || !res.json.ok) {
@@ -2739,6 +2786,16 @@
       if (ei) ei.value = exDraft.amount;
       exConfirm = null;
       refreshExchangeBill();
+      return;
+    }
+    if (action === "ex-tol") {
+      var tv = Number(value);
+      if (tv === 0.005 || tv === 0.01 || tv === 0.02) {
+        exTol = tv;
+        exConfirm = null;
+        try { localStorage.setItem("tkb-ex-tol", String(tv)); } catch (e) { /* ignore */ }
+        refreshExchangeBill();
+      }
       return;
     }
     if (action === "ex-submit") { submitExchange(); return; }
