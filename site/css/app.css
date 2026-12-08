@@ -1213,3 +1213,35 @@ html.kbd { --head-h: 0px !important; }
 /* T-12 feedback: small notes */
 .close-pnl-note { font-size: 12px; margin-top: 2px; }
 .notional-hint { margin: 8px 2px 0; }
+
+/* T-14: transparent exchange preview (rate / min received / price impact / cost split) */
+.ex-recv { background: rgba(226, 182, 87, 0.10); border: 1px solid rgba(226, 182, 87, 0.35); border-radius: 12px; padding: 10px 12px; margin-bottom: 6px; }
+.ex-recv small { display: block; color: var(--muted); font-size: 12px; }
+.ex-recv b { display: block; font-size: 22px; color: var(--gold-2); font-variant-numeric: tabular-nums; word-break: break-all; }
+.ex-bill .ex-r { gap: 10px; }
+.ex-bill .ex-r > span { flex: 1 1 auto; min-width: 0; }
+.ex-bill .ex-r > b { flex: 0 0 auto; max-width: 62%; text-align: right; font-size: 15px; white-space: nowrap; }
+.ex-bill .ex-h { display: block; font-size: 11px; color: var(--muted); line-height: 1.3; margin-top: 1px; }
+.ex-bill .ex-sub { font-weight: 600; color: #cfd8dc; }
+.ex-bill .ex-min { color: var(--gold-2); }
+.ex-bill b.err { color: var(--danger); }
+.ex-tol { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px dashed rgba(226, 182, 87, 0.2); }
+.ex-tol > span { flex: 1 1 auto; font-size: 13px; color: #cfd8dc; }
+.ex-tol button { min-width: 52px; min-height: 44px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: none; color: var(--paper); font-size: 14px; }
+.ex-tol button.on { background: rgba(226, 182, 87, 0.18); color: var(--gold-2); border-color: var(--gold); font-weight: 800; }
+.no-flex-gap .ex-tol > * + * { margin-left: 8px; }
+.ex-split { margin-top: 10px; padding: 8px 10px; background: rgba(0, 0, 0, 0.16); border-radius: 10px; }
+.ex-split-t { font-weight: 800; font-size: 13px; margin-bottom: 2px; }
+.ex-split .ex-r:last-child { border-bottom: 0; }
+.ex-split .ex-r b { font-size: 14px; }
+.ex-note { margin: 8px 0 0; font-size: 12px; }
+
+/* T-14: pool page */
+.pool-rules h3 { margin: 12px 0 4px; font-size: 15px; }
+.pool-rules p, .pool-example p { margin: 0 0 6px; line-height: 1.55; }
+.pool-example b { color: var(--gold-2); }
+.pd-row { display: flex; gap: 8px; padding: 10px 0; border-bottom: 1px dashed rgba(226, 182, 87, 0.2); font-variant-numeric: tabular-nums; }
+.pd-row > span { flex: 1 1 0; min-width: 0; text-align: right; }
+.pd-row > span:first-child { text-align: left; }
+.pd-head { color: var(--muted); font-size: 12px; }
+.ex-pool-link { width: 100%; margin-top: 8px; min-height: 44px; }
