@@ -378,6 +378,8 @@ test("exchange Edge handler: auth, preview, request id, forwards to tk_exchange,
   assert.ok(calls[1].url.endsWith("/rest/v1/rpc/tk_exchange"));
   assert.equal(calls[1].body.p_user_id, uid, "a normal user cannot act for someone else");
   assert.deepEqual(calls[1].body.p_req, { side: "buy", request_id: "r-1", usdt_micros: 2500000, expected_price: 0.0101 });
+  await handleExchange(mk({ side: "sell", tk_cents: 10000, expected_price: 0.01, min_out: 99123.7, request_id: "r-mo" }), { fetchImpl });
+  assert.deepEqual(calls[calls.length - 1].body.p_req, { side: "sell", request_id: "r-mo", tk_cents: 10000, expected_price: 0.01, min_out: 99123 }, "min_out is forwarded as an integer");
   reply = { ok: false, code: "PRICE_CHANGED", quote: { avg_price: 0.0102 } };
   const changed = await handleExchange(mk({ side: "buy", usdt_micros: 2.5e6, expected_price: 0.0101, request_id: "r-2" }), { fetchImpl });
   assert.equal(changed.status, 409);

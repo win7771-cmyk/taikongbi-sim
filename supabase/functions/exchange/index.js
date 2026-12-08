@@ -26,6 +26,7 @@ export async function handleExchange(req, opts) {
     const reqBody = { side, request_id: String(body.request_id || "").slice(0, 80) };
     if (side === "buy") reqBody.usdt_micros = amount; else reqBody.tk_cents = amount;
     if (body.expected_price != null) reqBody.expected_price = Number(body.expected_price);
+    if (body.min_out != null && Number(body.min_out) > 0) reqBody.min_out = Math.floor(Number(body.min_out));
     if (!reqBody.request_id) return json(400, { ok: false, error: "缺少请求编号" });
     const out = await rpc("tk_exchange", { p_user_id: userId, p_req: reqBody }, options);
     if (out && out.ok === false) return json(409, out);
