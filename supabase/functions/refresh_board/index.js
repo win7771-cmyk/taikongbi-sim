@@ -1,13 +1,13 @@
 import { CORS, json } from "../_shared/cors.js";
 import { env, rpc, userFromJwt, isServiceRole, serviceConfig } from "../_shared/supabase.js";
 import { tencentCode, parseTencentPayload } from "../_shared/formula.js";
-import { fetchUsExtended, newerTick } from "../_shared/overnight.js";
+import { fetchUsExtended, newerTick, usSessionOf } from "../_shared/overnight.js";
 
 /**
  * POST (service role): fetch Tencent quotes for every symbol with an open position
  * and upsert them into app.mark_quotes for the mark-to-market leaderboard.
  */
-const CHUNK = 20;
+const CHUNK = 60; // T-13: Tencent accepts hundreds of codes per request; fewer round trips
 
 function authOk(req) {
   const user = userFromJwt(req);
@@ -19,20 +19,31 @@ function authOk(req) {
 async function fetchTicks(list, fetchImpl) {
   const fetchFn = fetchImpl || fetch;
   const ticks = {};
-  for (let i = 0; i < list.length; i += CHUNK) {
-    const chunk = list.slice(i, i + CHUNK);
+  const chunks = [];
+  for (let i = 0; i < list.length; i += CHUNK) chunks.push(list.slice(i, i + CHUNK));
+  // T-13: fetch chunks in parallel (was sequential) and give up on a slow source after 5 s.
+  await Promise.all(chunks.map(async (chunk) => {
     const codes = chunk.map((s) => tencentCode(s.symbol, s.market));
-    const res = await fetchFn("https://qt.gtimg.cn/q=" + encodeURIComponent(codes.join(",")), {
-      headers: { Accept: "*/*" },
-    });
-    if (!res.ok) continue;
-    const buf = await res.arrayBuffer();
-    let text;
-    try { text = new TextDecoder("gbk").decode(buf); } catch { text = new TextDecoder("latin1").decode(buf); }
-    Object.assign(ticks, parseTencentPayload(text));
-  }
+    const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), 5000) : null;
+    try {
+      const res = await fetchFn("https://qt.gtimg.cn/q=" + encodeURIComponent(codes.join(",")), {
+        headers: { Accept: "*/*" },
+        signal: ctl ? ctl.signal : undefined,
+      });
+      if (!res.ok) return;
+      const buf = await res.arrayBuffer();
+      let text;
+      try { text = new TextDecoder("gbk").decode(buf); } catch { text = new TextDecoder("latin1").decode(buf); }
+      Object.assign(ticks, parseTencentPayload(text));
+    } catch { /* skip this chunk */ } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }));
   // US overnight / pre / post-market trades are not in Tencent's feed: use the newer extended tick.
-  const us = list.filter((s) => s.market === "US").map((s) => s.symbol);
+  // During the US regular session there is no extended tick to find, and the Sina/Nasdaq fallbacks
+  // were the slow part behind the 8 s pg_net timeouts (02:30-05:00 Beijing), so skip them then.
+  const us = usSessionOf(new Date()) === "regular" ? [] : list.filter((s) => s.market === "US").map((s) => s.symbol);
   if (us.length) {
     try {
       const ext = await fetchUsExtended(us, { fetchImpl: fetchFn, nasdaqMax: 6 });

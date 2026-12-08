@@ -95,6 +95,8 @@ export async function handlePlaceOrder(req, opts) {
         expiry_date: previewed.expiry_date,
         // within tolerance: fill at the server price (premium is the same, only the strike moves)
         expected_price: body.expected_price != null ? previewed.price : null,
+        // T-13: idempotency key from the client (optional; older clients send none)
+        request_id: body.request_id != null ? String(body.request_id).slice(0, 80) : null,
       },
     }, options);
     return json(200, { ok: true, result, preview: previewed, quote: previewed.quote });
