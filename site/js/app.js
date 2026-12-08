@@ -397,6 +397,7 @@
   function exPreview() {
     var amt = exAmountUnits();
     if (!amt) return { error: "", quote: null };
+    if (!tkMarket) return { error: "币价还在加载，稍等一两秒", quote: null };
     var q = EX.quoteFromMarket(marketSnap(), exDraft.side, amt, Date.now());
     if (!q.ok) return { error: q.error, quote: null };
     var err = "";
@@ -516,6 +517,7 @@
   }
 
   function renderPool() {
+    if (!tkMarket) return '<div class="pagebar"><h1>流动池</h1></div><section class="panel"><p class="muted">正在读取流动池数据…</p></section>';
     var m = marketSnap();
     var sp = tkSpot();
     var hasData = Number(m.outstanding_cents || 0) > 0 || Number(m.reserve_micros || 0) > 0;
@@ -952,6 +954,13 @@
     }
     render();
     window.scrollTo(0, 0);
+    if ((r.view === "wallet" || r.view === "pool") && (!tkMarket || Date.now() - tkMarketAt > 8000)) {
+      loadTkMarket().then(function () {
+        if (route.view !== r.view) return;
+        var ae = document.activeElement;
+        if (ae && ae.id === "ex-amount") refreshExchangeBill(); else render();
+      });
+    }
   }
 
   function orderHash(symbol, side, tenor) {
@@ -2999,6 +3008,7 @@
   }).then(function () {
     sessionPending = false;
     render();
+    return loadTkMarket().then(function () { if (route.view === "wallet" || route.view === "pool" || route.view === "dash") { var ae = document.activeElement; if (ae && ae.id === "ex-amount") refreshExchangeBill(); else render(); } else renderHeader(); });
   }).catch(function () {
     sessionPending = false;
     render();

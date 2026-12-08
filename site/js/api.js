@@ -300,10 +300,9 @@
   /** Public TK market: base price, market price, reserve, outstanding, 24h history. */
   function tkMarket(hours) {
     if (supabaseOn()) {
-      var token = getToken();
       return fetch(supabaseUrl() + "/rest/v1/rpc/tk_market", {
         method: "POST",
-        headers: { "Content-Type": "application/json", apikey: supabaseAnonKey(), Authorization: "Bearer " + (token || supabaseAnonKey()) },
+        headers: { "Content-Type": "application/json", apikey: supabaseAnonKey(), Authorization: "Bearer " + supabaseAnonKey() },
         body: JSON.stringify({ p_hours: hours || 24 }),
         cache: "no-store",
       }).then(function (res) {
