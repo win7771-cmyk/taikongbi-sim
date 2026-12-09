@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#0f172a">
 <title>期权币钱包 · 测试网演示</title>
 <link rel="icon" href="../favicon.svg">
-<link rel="stylesheet" href="wallet.css?v=1">
+<link rel="stylesheet" href="wallet.css?v=2">
 </head>
 <body>
 <header class="top">
@@ -22,9 +22,9 @@
   // 钱包提供方：builtin = 本演示自建的内置钱包（Supabase 邮箱登录 + Edge Function 生成并加密保管私钥）
   // 拿到 Privy App ID 后填 privyAppId，并把 provider 改成 "privy"（见 README）。
   window.OPTC_WALLET_CONFIG = { provider: "builtin", privyAppId: "", chainId: 97,
-    rpc: "https://data-seed-prebsc-1-s1.bnbchain.org:8545", explorer: "https://testnet.bscscan.com" };
+    rpc: "https://bsc-testnet-rpc.publicnode.com", explorer: "https://testnet.bscscan.com" };
 </script>
 <script src="../vendor/supabase.js"></script>
-<script src="wallet.js?v=1"></script>
+<script src="wallet.js?v=2"></script>
 </body>
 </html>

@@ -111,8 +111,8 @@
       '<div class="b"><span class="muted small">B币 体验券</span><b>' + fmt(me.b_balance) + '</b><span class="muted small">' + (gift ? day(gift.expires_at) + ' 过期' : '暂无') + '</span></div></div>' +
       '<div class="note">体验券只能下单，30天过期；不能转账、不能换 USDT。体验券下单赢了只发利润（用 A币发），体验券本身用掉。</div>' +
       '<div class="row" style="margin-top:6px"><button class="btn" disabled>下单（即将开放）</button></div>' +
-      '<div class="row"><button class="btn sec" disabled>A币换成 USDT</button><button class="btn sec" disabled>提现到币安（BEP-20）</button></div>' +
-      '<p class="muted small">以上三个功能本演示暂未开放。</p></section>';
+      '<div class="row"><button class="btn sec" disabled>A币换成 USDT</button><button class="btn sec" disabled>提现到币安</button></div>' +
+      '<p class="muted small">以上三个功能本演示暂未开放。提现到币安走 BEP-20 USDT（币安充值地址）。</p></section>';
     html += '<section class="card"><h2>推荐关系</h2>' +
       '<div class="kv"><span>推荐我的人</span><span>' + esc(me.referrer || "无") + '</span></div>' +
       '<div class="kv"><span>我用的邀请码</span><span>' + esc(me.invite_code || "—") + (me.invite_code ? ' <span class="bad small">已作废</span>' : '') + '</span></div>' +
@@ -150,5 +150,6 @@
     else if (!s && !/access_token|error_description/.test(location.hash)) landing();
     else if (/error_description/.test(location.hash)) { landing().then(function () { toast("登录链接已失效，请重新发送"); }); }
   }
+  window.addEventListener("hashchange", function () { if (/access_token|error_description/.test(location.hash)) location.reload(); });
   boot();
 })();

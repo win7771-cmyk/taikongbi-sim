@@ -32,3 +32,4 @@ input{width:100%;font-size:16px;padding:12px;border-radius:12px;border:1px solid
 .spin{width:28px;height:28px;border:3px solid #334155;border-top-color:#f59e0b;border-radius:50%;margin:10px auto;animation:s 1s linear infinite}@keyframes s{to{transform:rotate(360deg)}}
 a{color:#93c5fd}
 .copy{font-size:13px;padding:6px 10px;border-radius:8px;border:1px solid #334155;background:#1f2937;color:#e5e7eb;white-space:nowrap}
+.kv span:first-child{white-space:nowrap}.kv span:last-child{text-align:right;word-break:break-all}
