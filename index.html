@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="color-scheme" content="dark">
+  <script>(function(){try{if(!/iPhone|iPad|iPod/.test(navigator.userAgent)){var vp=document.querySelector('meta[name=viewport]');if(vp)vp.setAttribute("content",vp.getAttribute("content")+", interactive-widget=resizes-content");}}catch(e){}try{var d=document.createElement("div");d.style.cssText="display:flex;flex-direction:column;row-gap:1px";d.appendChild(document.createElement("div"));d.appendChild(document.createElement("div"));document.documentElement.appendChild(d);var ok=d.scrollHeight===1;document.documentElement.removeChild(d);if(!ok)document.documentElement.className+=" no-flex-gap";}catch(e){}})();</script>
+  <meta name="theme-color" content="#08131a">
+  <meta name="description" content="太空币期权模拟盘。虚拟币，不涉及真钱。">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="太空币">
+  <title>太空币模拟</title>
+  <link rel="icon" href="favicon.svg?v=4" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="css/app.css?v=27">
+</head>
+<body>
+  <div class="app">
+    <div class="app-head" id="app-head">
+    <header class="banner">模拟游戏，虚拟币，不涉及真钱</header>
+    <div class="topbar">
+      <div class="brand-wrap">
+        <img class="logo" src="coin.svg?v=3" alt="" width="40" height="40">
+        <div>
+          <div class="brand">太空币</div>
+          <div class="navline" id="nav-label">—</div>
+          <div class="navline price-line" id="tk-price">币价 —</div>
+        </div>
+      </div>
+      <div class="balance-wrap">
+        <div class="balance-k">可用太空币</div>
+        <div class="balance" id="balance">—</div>
+        <div class="balance-usdt" id="balance-usdt">USDT —</div>
+        <button type="button" class="auth-chip" id="auth-chip" data-action="auth">登录</button>
+      </div>
+    </div>
+    </div>
+    <main id="main" tabindex="-1"></main>
+  </div>
+  <nav class="tabbar" aria-label="主导航">
+    <button type="button" data-tab="home" aria-current="page">首页</button>
+    <button type="button" data-tab="positions"><span class="tab-label">持仓</span></button>
+    <button type="button" data-tab="wallet">钱包</button>
+    <button type="button" data-tab="dash">总览</button>
+    <button type="button" data-tab="guide">玩法</button>
+  </nav>
+  <div id="toast" class="toast" hidden role="status"></div>
+  <div id="sheet" class="sheet" hidden>
+    <button type="button" class="sheet-backdrop" data-action="close-sheet" aria-label="关闭"></button>
+    <div class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+      <h2 id="sheet-title"></h2>
+      <div id="sheet-body"></div>
+      <div class="sheet-actions">
+        <button type="button" class="ghost" data-action="close-sheet">取消</button>
+        <button type="button" class="primary" id="sheet-confirm">确认</button>
+      </div>
+    </div>
+  </div>
+  <script src="js/config.js?v=3"></script>
+  <script src="js/holidays.js?v=1"></script>
+  <script src="js/pricing.js?v=11"></script>
+  <script src="js/exchange.js?v=2"></script>
+  <script src="js/live.js?v=3"></script>
+  <script src="js/universe.js?v=1"></script>
+  <script src="js/intraday.js?v=2"></script>
+  <script src="js/api.js?v=10"></script>
+  <script src="js/app.js?v=38"></script>
+  <noscript><p class="banner">请开启 JavaScript。这是一个纯静态模拟页面。</p></noscript>
+</body>
+</html>
