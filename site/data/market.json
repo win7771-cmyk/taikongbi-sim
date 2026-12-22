@@ -1,9 +1,9 @@
 {
-  "updated_at": "2026-12-22T02:10:34Z",
+  "updated_at": "2026-12-22T11:40:57Z",
   "market_updated_at": {
-    "CN": "2026-12-22T02:10:34Z",
-    "HK": "2026-12-22T02:10:34Z",
-    "US": "2026-12-22T02:10:34Z"
+    "CN": "2026-12-22T11:40:57Z",
+    "HK": "2026-12-22T11:40:57Z",
+    "US": "2026-12-22T11:40:57Z"
   },
   "note": "Play-money snapshot for the 太空币 simulator. sigma is annualized. iv = ATM implied vol from yfinance option_chain. rv = 90-trading-day realized vol (sample stdev of log returns × sqrt(252)).",
   "failures": [],
@@ -14,19 +14,19 @@
       "en": "Kweichow Moutai",
       "market": "CN",
       "group": "",
-      "price": 1501.95,
+      "price": 1530.0,
       "prev_close": 1500.9301,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.212983,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.209723,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.212983,
+      "rv90": 0.209723,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -69,15 +69,15 @@
         },
         {
           "date": "2026-05-15",
-          "close": 1280.085
+          "close": 1280.0848
         },
         {
           "date": "2026-05-18",
-          "close": 1270.5295
+          "close": 1270.5297
         },
         {
           "date": "2026-05-19",
-          "close": 1271.7781
+          "close": 1271.778
         },
         {
           "date": "2026-05-20",
@@ -85,7 +85,7 @@
         },
         {
           "date": "2026-05-21",
-          "close": 1259.0055
+          "close": 1259.0056
         },
         {
           "date": "2026-05-22",
@@ -93,11 +93,11 @@
         },
         {
           "date": "2026-05-25",
-          "close": 1234.8818
+          "close": 1234.8817
         },
         {
           "date": "2026-05-26",
-          "close": 1222.8774
+          "close": 1222.8776
         },
         {
           "date": "2026-05-27",
@@ -109,7 +109,7 @@
         },
         {
           "date": "2026-05-29",
-          "close": 1273.4106
+          "close": 1273.4105
         },
         {
           "date": "2026-06-01",
@@ -137,15 +137,15 @@
         },
         {
           "date": "2026-06-09",
-          "close": 1206.1868
+          "close": 1206.1869
         },
         {
           "date": "2026-06-10",
-          "close": 1225.2784
+          "close": 1225.2783
         },
         {
           "date": "2026-06-11",
-          "close": 1228.2747
+          "close": 1228.2745
         },
         {
           "date": "2026-06-12",
@@ -157,7 +157,7 @@
         },
         {
           "date": "2026-06-16",
-          "close": 1205.87
+          "close": 1205.8699
         },
         {
           "date": "2026-06-17",
@@ -173,11 +173,11 @@
         },
         {
           "date": "2026-06-23",
-          "close": 1173.9673
+          "close": 1173.9674
         },
         {
           "date": "2026-06-24",
-          "close": 1159.7832
+          "close": 1159.7833
         },
         {
           "date": "2026-06-25",
@@ -666,6 +666,10 @@
         {
           "date": "2026-12-21",
           "close": 1500.9301
+        },
+        {
+          "date": "2026-12-22",
+          "close": 1530.0
         }
       ]
     },
@@ -675,19 +679,19 @@
       "en": "CATL",
       "market": "CN",
       "group": "",
-      "price": 212.35,
+      "price": 207.76,
       "prev_close": 208.8,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.427504,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.425366,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.427504,
+      "rv90": 0.425366,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -1327,6 +1331,10 @@
         {
           "date": "2026-12-21",
           "close": 208.8
+        },
+        {
+          "date": "2026-12-22",
+          "close": 207.76
         }
       ]
     },
@@ -1336,19 +1344,19 @@
       "en": "China Merchants Bank",
       "market": "CN",
       "group": "",
-      "price": 42.55,
+      "price": 42.93,
       "prev_close": 42.52,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.161371,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.161982,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.161371,
+      "rv90": 0.161982,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -1988,6 +1996,10 @@
         {
           "date": "2026-12-21",
           "close": 42.52
+        },
+        {
+          "date": "2026-12-22",
+          "close": 42.93
         }
       ]
     },
@@ -1997,19 +2009,19 @@
       "en": "BYD",
       "market": "CN",
       "group": "",
-      "price": 75.54,
+      "price": 74.66,
       "prev_close": 75.18,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.255789,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.254775,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.255789,
+      "rv90": 0.254775,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -2649,6 +2661,10 @@
         {
           "date": "2026-12-21",
           "close": 75.18
+        },
+        {
+          "date": "2026-12-22",
+          "close": 74.66
         }
       ]
     },
@@ -2658,19 +2674,19 @@
       "en": "Ping An",
       "market": "CN",
       "group": "",
-      "price": 53.77,
+      "price": 54.26,
       "prev_close": 53.81,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.19891,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.199349,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.19891,
+      "rv90": 0.199349,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -3310,6 +3326,10 @@
         {
           "date": "2026-12-21",
           "close": 53.81
+        },
+        {
+          "date": "2026-12-22",
+          "close": 54.26
         }
       ]
     },
@@ -3319,19 +3339,19 @@
       "en": "Wuliangye",
       "market": "CN",
       "group": "",
-      "price": 75.08,
+      "price": 76.36,
       "prev_close": 75.12,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.201279,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.20173,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.201279,
+      "rv90": 0.20173,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -3971,6 +3991,10 @@
         {
           "date": "2026-12-21",
           "close": 75.12
+        },
+        {
+          "date": "2026-12-22",
+          "close": 76.36
         }
       ]
     },
@@ -3980,19 +4004,19 @@
       "en": "Zijin Mining",
       "market": "CN",
       "group": "",
-      "price": 24.79,
+      "price": 24.78,
       "prev_close": 24.78,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.390253,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.389757,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.390253,
+      "rv90": 0.389757,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -4632,6 +4656,10 @@
         {
           "date": "2026-12-21",
           "close": 24.78
+        },
+        {
+          "date": "2026-12-22",
+          "close": 24.78
         }
       ]
     },
@@ -4641,19 +4669,19 @@
       "en": "Yangtze Power",
       "market": "CN",
       "group": "",
-      "price": 30.07,
+      "price": 30.54,
       "prev_close": 30.07,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.146313,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.147433,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.146313,
+      "rv90": 0.147433,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -5293,6 +5321,10 @@
         {
           "date": "2026-12-21",
           "close": 30.07
+        },
+        {
+          "date": "2026-12-22",
+          "close": 30.54
         }
       ]
     },
@@ -5302,19 +5334,19 @@
       "en": "Midea",
       "market": "CN",
       "group": "",
-      "price": 92.5,
+      "price": 93.7,
       "prev_close": 92.1,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.206958,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.205936,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.206958,
+      "rv90": 0.205936,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -5954,6 +5986,10 @@
         {
           "date": "2026-12-21",
           "close": 92.1
+        },
+        {
+          "date": "2026-12-22",
+          "close": 93.7
         }
       ]
     },
@@ -5963,19 +5999,19 @@
       "en": "ICBC",
       "market": "CN",
       "group": "",
-      "price": 8.61,
+      "price": 8.73,
       "prev_close": 8.62,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.197093,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.197924,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.197093,
+      "rv90": 0.197924,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -6615,6 +6651,10 @@
         {
           "date": "2026-12-21",
           "close": 8.62
+        },
+        {
+          "date": "2026-12-22",
+          "close": 8.73
         }
       ]
     },
@@ -6624,19 +6664,19 @@
       "en": "Hengrui",
       "market": "CN",
       "group": "",
-      "price": 45.07,
+      "price": 44.9,
       "prev_close": 45.17,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.293358,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.293258,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.293358,
+      "rv90": 0.293258,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -7276,6 +7316,10 @@
         {
           "date": "2026-12-21",
           "close": 45.17
+        },
+        {
+          "date": "2026-12-22",
+          "close": 44.9
         }
       ]
     },
@@ -7285,19 +7329,19 @@
       "en": "Hikvision",
       "market": "CN",
       "group": "",
-      "price": 35.7,
+      "price": 35.95,
       "prev_close": 35.91,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.230863,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.230682,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.230863,
+      "rv90": 0.230682,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -7937,6 +7981,10 @@
         {
           "date": "2026-12-21",
           "close": 35.91
+        },
+        {
+          "date": "2026-12-22",
+          "close": 35.95
         }
       ]
     },
@@ -7946,19 +7994,19 @@
       "en": "East Money",
       "market": "CN",
       "group": "",
-      "price": 17.97,
+      "price": 17.98,
       "prev_close": 18.02,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.280056,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.279993,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.280056,
+      "rv90": 0.279993,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -8598,6 +8646,10 @@
         {
           "date": "2026-12-21",
           "close": 18.02
+        },
+        {
+          "date": "2026-12-22",
+          "close": 17.98
         }
       ]
     },
@@ -8607,19 +8659,19 @@
       "en": "SMIC",
       "market": "CN",
       "group": "",
-      "price": 116.68,
+      "price": 115.85,
       "prev_close": 117.25,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.491536,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.491085,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.491536,
+      "rv90": 0.491085,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -9259,6 +9311,10 @@
         {
           "date": "2026-12-21",
           "close": 117.25
+        },
+        {
+          "date": "2026-12-22",
+          "close": 115.85
         }
       ]
     },
@@ -9268,19 +9324,19 @@
       "en": "LONGi",
       "market": "CN",
       "group": "",
-      "price": 10.67,
+      "price": 10.6,
       "prev_close": 10.69,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.268744,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.268907,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.268744,
+      "rv90": 0.268907,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -9920,6 +9976,10 @@
         {
           "date": "2026-12-21",
           "close": 10.69
+        },
+        {
+          "date": "2026-12-22",
+          "close": 10.6
         }
       ]
     },
@@ -9929,19 +9989,19 @@
       "en": "Tencent",
       "market": "HK",
       "group": "",
-      "price": 350.6,
+      "price": 344.6,
       "prev_close": 349.4,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.318143,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.318699,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.318143,
+      "rv90": 0.318699,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -10581,6 +10641,10 @@
         {
           "date": "2026-12-21",
           "close": 349.4
+        },
+        {
+          "date": "2026-12-22",
+          "close": 344.6
         }
       ]
     },
@@ -10590,19 +10654,19 @@
       "en": "Alibaba",
       "market": "HK",
       "group": "",
-      "price": 82.95,
+      "price": 81.5,
       "prev_close": 84.45,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.426818,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.429568,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.426818,
+      "rv90": 0.429568,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -11242,6 +11306,10 @@
         {
           "date": "2026-12-21",
           "close": 84.45
+        },
+        {
+          "date": "2026-12-22",
+          "close": 81.5
         }
       ]
     },
@@ -11251,19 +11319,19 @@
       "en": "Meituan",
       "market": "HK",
       "group": "",
-      "price": 68.7,
+      "price": 68.35,
       "prev_close": 69.25,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.429922,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.424275,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.429922,
+      "rv90": 0.424275,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -11903,6 +11971,10 @@
         {
           "date": "2026-12-21",
           "close": 69.25
+        },
+        {
+          "date": "2026-12-22",
+          "close": 68.35
         }
       ]
     },
@@ -11912,19 +11984,19 @@
       "en": "Xiaomi",
       "market": "HK",
       "group": "",
-      "price": 24.8,
+      "price": 24.46,
       "prev_close": 24.7,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.459547,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.459528,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.459547,
+      "rv90": 0.459528,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -12564,6 +12636,10 @@
         {
           "date": "2026-12-21",
           "close": 24.7
+        },
+        {
+          "date": "2026-12-22",
+          "close": 24.46
         }
       ]
     },
@@ -12573,19 +12649,19 @@
       "en": "BYD",
       "market": "HK",
       "group": "",
-      "price": 57.15,
+      "price": 56.15,
       "prev_close": 56.3,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.369727,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.369706,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.369727,
+      "rv90": 0.369706,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -13225,6 +13301,10 @@
         {
           "date": "2026-12-21",
           "close": 56.3
+        },
+        {
+          "date": "2026-12-22",
+          "close": 56.15
         }
       ]
     },
@@ -13234,19 +13314,19 @@
       "en": "JD.com",
       "market": "HK",
       "group": "",
-      "price": 103.8,
+      "price": 103.9,
       "prev_close": 104.7,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.366982,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.318369,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.366982,
+      "rv90": 0.318369,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -13886,6 +13966,10 @@
         {
           "date": "2026-12-21",
           "close": 104.7
+        },
+        {
+          "date": "2026-12-22",
+          "close": 103.9
         }
       ]
     },
@@ -13895,19 +13979,19 @@
       "en": "AIA",
       "market": "HK",
       "group": "",
-      "price": 72.0,
+      "price": 71.65,
       "prev_close": 70.05,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.25459,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.252396,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.25459,
+      "rv90": 0.252396,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -14547,6 +14631,10 @@
         {
           "date": "2026-12-21",
           "close": 70.05
+        },
+        {
+          "date": "2026-12-22",
+          "close": 71.65
         }
       ]
     },
@@ -14556,19 +14644,19 @@
       "en": "HSBC",
       "market": "HK",
       "group": "",
-      "price": 120.0,
+      "price": 120.9,
       "prev_close": 119.6,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.271053,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.271539,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.271053,
+      "rv90": 0.271539,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -14631,7 +14719,7 @@
         },
         {
           "date": "2026-05-27",
-          "close": 145.8056
+          "close": 145.8055
         },
         {
           "date": "2026-05-28",
@@ -14659,7 +14747,7 @@
         },
         {
           "date": "2026-06-05",
-          "close": 141.0316
+          "close": 141.0315
         },
         {
           "date": "2026-06-08",
@@ -14691,7 +14779,7 @@
         },
         {
           "date": "2026-06-17",
-          "close": 147.198
+          "close": 147.1979
         },
         {
           "date": "2026-06-18",
@@ -14703,7 +14791,7 @@
         },
         {
           "date": "2026-06-23",
-          "close": 147.8941
+          "close": 147.8942
         },
         {
           "date": "2026-06-24",
@@ -14747,7 +14835,7 @@
         },
         {
           "date": "2026-07-09",
-          "close": 151.4747
+          "close": 151.4746
         },
         {
           "date": "2026-07-10",
@@ -14775,7 +14863,7 @@
         },
         {
           "date": "2026-07-20",
-          "close": 156.9449
+          "close": 156.9448
         },
         {
           "date": "2026-07-21",
@@ -14823,7 +14911,7 @@
         },
         {
           "date": "2026-08-05",
-          "close": 161.2216
+          "close": 161.2215
         },
         {
           "date": "2026-08-06",
@@ -15208,6 +15296,10 @@
         {
           "date": "2026-12-21",
           "close": 119.6
+        },
+        {
+          "date": "2026-12-22",
+          "close": 120.9
         }
       ]
     },
@@ -15217,19 +15309,19 @@
       "en": "China Mobile",
       "market": "HK",
       "group": "",
-      "price": 77.7,
+      "price": 78.1,
       "prev_close": 77.75,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.106307,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.105106,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.106307,
+      "rv90": 0.105106,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -15280,7 +15372,7 @@
         },
         {
           "date": "2026-05-21",
-          "close": 80.5508
+          "close": 80.5509
         },
         {
           "date": "2026-05-22",
@@ -15869,6 +15961,10 @@
         {
           "date": "2026-12-21",
           "close": 77.75
+        },
+        {
+          "date": "2026-12-22",
+          "close": 78.1
         }
       ]
     },
@@ -15878,19 +15974,19 @@
       "en": "Ping An",
       "market": "HK",
       "group": "",
-      "price": 50.1,
+      "price": 49.86,
       "prev_close": 49.6,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.1975,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.196055,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.1975,
+      "rv90": 0.196055,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -16530,6 +16626,10 @@
         {
           "date": "2026-12-21",
           "close": 49.6
+        },
+        {
+          "date": "2026-12-22",
+          "close": 49.86
         }
       ]
     },
@@ -16539,19 +16639,19 @@
       "en": "NetEase",
       "market": "HK",
       "group": "",
-      "price": 167.3,
+      "price": 167.4,
       "prev_close": 168.1,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.470202,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.469833,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.470202,
+      "rv90": 0.469833,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -16654,7 +16754,7 @@
         },
         {
           "date": "2026-06-10",
-          "close": 194.1639
+          "close": 194.164
         },
         {
           "date": "2026-06-11",
@@ -16798,7 +16898,7 @@
         },
         {
           "date": "2026-08-03",
-          "close": 207.7474
+          "close": 207.7475
         },
         {
           "date": "2026-08-04",
@@ -16846,7 +16946,7 @@
         },
         {
           "date": "2026-08-19",
-          "close": 194.1639
+          "close": 194.164
         },
         {
           "date": "2026-08-20",
@@ -17191,6 +17291,10 @@
         {
           "date": "2026-12-21",
           "close": 168.1
+        },
+        {
+          "date": "2026-12-22",
+          "close": 167.4
         }
       ]
     },
@@ -17200,19 +17304,19 @@
       "en": "Kuaishou",
       "market": "HK",
       "group": "",
-      "price": 23.88,
+      "price": 22.74,
       "prev_close": 23.96,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.503109,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.50862,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.503109,
+      "rv90": 0.50862,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -17852,6 +17956,10 @@
         {
           "date": "2026-12-21",
           "close": 23.96
+        },
+        {
+          "date": "2026-12-22",
+          "close": 22.74
         }
       ]
     },
@@ -17861,19 +17969,19 @@
       "en": "HKEX",
       "market": "HK",
       "group": "",
-      "price": 356.4,
+      "price": 353.4,
       "prev_close": 353.2,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.190967,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.190926,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.190967,
+      "rv90": 0.190926,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -18513,6 +18621,10 @@
         {
           "date": "2026-12-21",
           "close": 353.2
+        },
+        {
+          "date": "2026-12-22",
+          "close": 353.4
         }
       ]
     },
@@ -18522,19 +18634,19 @@
       "en": "Baidu",
       "market": "HK",
       "group": "",
-      "price": 62.35,
+      "price": 61.4,
       "prev_close": 62.75,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.413453,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.41347,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.413453,
+      "rv90": 0.41347,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -19174,6 +19286,10 @@
         {
           "date": "2026-12-21",
           "close": 62.75
+        },
+        {
+          "date": "2026-12-22",
+          "close": 61.4
         }
       ]
     },
@@ -19183,19 +19299,19 @@
       "en": "Li Auto",
       "market": "HK",
       "group": "",
-      "price": 47.82,
+      "price": 47.54,
       "prev_close": 46.9,
-      "as_of": "2026-12-21",
-      "price_kind": "live",
-      "price_time": "2026-12-22T01:55:00Z",
-      "sigma": 0.470801,
+      "as_of": "2026-12-22",
+      "price_kind": "close",
+      "price_time": null,
+      "sigma": 0.47062,
       "sigma_source": "rv",
       "sigma_label": "90日已实现波动率",
       "sigma_note": "90个交易日已实现波动率（年化 √252）",
       "iv": null,
       "iv_expiry": null,
       "iv_strike": null,
-      "rv90": 0.470801,
+      "rv90": 0.47062,
       "rv_window": 90,
       "warning": null,
       "stale": false,
@@ -19835,6 +19951,10 @@
         {
           "date": "2026-12-21",
           "close": 46.9
+        },
+        {
+          "date": "2026-12-22",
+          "close": 47.54
         }
       ]
     },
@@ -19844,34 +19964,30 @@
       "en": "Apple",
       "market": "US",
       "group": "",
-      "price": 342.5,
-      "prev_close": 337.76,
-      "as_of": "2026-12-18",
+      "price": 345.0,
+      "prev_close": 342.01,
+      "as_of": "2026-12-21",
       "price_kind": "live",
-      "price_time": "2026-12-22T00:59:00Z",
-      "sigma": 0.215012,
+      "price_time": "2026-12-22T11:40:55Z",
+      "sigma": 0.215688,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2027-01-22 行权价 340 平值隐含波动率（用买卖中间价、利率按 0 反推）",
-      "iv": 0.215012,
+      "sigma_note": "期权链 2027-01-22 行权价 345 平值隐含波动率（用最新价、利率按 0 反推）",
+      "iv": 0.215688,
       "iv_expiry": "2027-01-22",
-      "iv_strike": 340.0,
-      "rv90": 0.21851,
+      "iv_strike": 345.0,
+      "rv90": 0.218844,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-05-04",
-          "close": 276.127
-        },
         {
           "date": "2026-05-05",
           "close": 283.4584
         },
         {
           "date": "2026-05-06",
-          "close": 286.78
+          "close": 286.7799
         },
         {
           "date": "2026-05-07",
@@ -20500,6 +20616,10 @@
         {
           "date": "2026-12-18",
           "close": 337.76
+        },
+        {
+          "date": "2026-12-21",
+          "close": 342.01
         }
       ]
     },
@@ -20509,34 +20629,30 @@
       "en": "NVIDIA",
       "market": "US",
       "group": "",
-      "price": 141.033,
-      "prev_close": 141.22,
-      "as_of": "2026-12-18",
+      "price": 133.9526,
+      "prev_close": 141.44,
+      "as_of": "2026-12-21",
       "price_kind": "live",
-      "price_time": "2026-12-22T00:59:00Z",
-      "sigma": 0.478701,
+      "price_time": "2026-12-22T11:41:10Z",
+      "sigma": 0.537645,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2027-01-22 行权价 140 平值隐含波动率（用买卖中间价、利率按 0 反推）",
-      "iv": 0.478701,
+      "sigma_note": "期权链 2027-01-22 行权价 135 平值隐含波动率（用最新价、利率按 0 反推）",
+      "iv": 0.537645,
       "iv_expiry": "2027-01-22",
-      "iv_strike": 140.0,
-      "rv90": 0.721218,
+      "iv_strike": 135.0,
+      "rv90": 0.721088,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-05-04",
-          "close": 197.7113
-        },
         {
           "date": "2026-05-05",
           "close": 195.739
         },
         {
           "date": "2026-05-06",
-          "close": 207.0251
+          "close": 207.0252
         },
         {
           "date": "2026-05-07",
@@ -20664,7 +20780,7 @@
         },
         {
           "date": "2026-06-23",
-          "close": 199.4976
+          "close": 199.4975
         },
         {
           "date": "2026-06-24",
@@ -20732,7 +20848,7 @@
         },
         {
           "date": "2026-07-17",
-          "close": 202.26
+          "close": 202.2601
         },
         {
           "date": "2026-07-20",
@@ -20812,7 +20928,7 @@
         },
         {
           "date": "2026-08-14",
-          "close": 224.5495
+          "close": 224.5494
         },
         {
           "date": "2026-08-17",
@@ -21165,6 +21281,10 @@
         {
           "date": "2026-12-18",
           "close": 141.22
+        },
+        {
+          "date": "2026-12-21",
+          "close": 141.44
         }
       ]
     },
@@ -21174,27 +21294,23 @@
       "en": "Tesla",
       "market": "US",
       "group": "",
-      "price": 392.1049,
-      "prev_close": 393.33,
-      "as_of": "2026-12-18",
+      "price": 387.77,
+      "prev_close": 391.54,
+      "as_of": "2026-12-21",
       "price_kind": "live",
-      "price_time": "2026-12-22T00:59:00Z",
-      "sigma": 0.394868,
+      "price_time": "2026-12-22T11:39:43Z",
+      "sigma": 0.40229,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2027-01-22 行权价 390 平值隐含波动率（用买卖中间价、利率按 0 反推）",
-      "iv": 0.394868,
+      "sigma_note": "期权链 2027-01-22 行权价 390 平值隐含波动率（用最新价、利率按 0 反推）",
+      "iv": 0.40229,
       "iv_expiry": "2027-01-22",
       "iv_strike": 390.0,
-      "rv90": 0.535796,
+      "rv90": 0.532562,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-05-04",
-          "close": 392.51
-        },
         {
           "date": "2026-05-05",
           "close": 389.37
@@ -21830,6 +21946,10 @@
         {
           "date": "2026-12-18",
           "close": 393.33
+        },
+        {
+          "date": "2026-12-21",
+          "close": 391.54
         }
       ]
     },
@@ -21839,27 +21959,23 @@
       "en": "Microsoft",
       "market": "US",
       "group": "",
-      "price": 460.4,
-      "prev_close": 452.15,
-      "as_of": "2026-12-18",
+      "price": 461.0699,
+      "prev_close": 458.76,
+      "as_of": "2026-12-21",
       "price_kind": "live",
-      "price_time": "2026-12-22T00:59:00Z",
-      "sigma": 0.294909,
+      "price_time": "2026-12-22T11:35:02Z",
+      "sigma": 0.293012,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2027-01-22 行权价 460 平值隐含波动率（用买卖中间价、利率按 0 反推）",
-      "iv": 0.294909,
+      "sigma_note": "期权链 2027-01-22 行权价 460 平值隐含波动率（用最新价、利率按 0 反推）",
+      "iv": 0.293012,
       "iv_expiry": "2027-01-22",
       "iv_strike": 460.0,
-      "rv90": 0.29963,
+      "rv90": 0.300288,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-05-04",
-          "close": 411.1563
-        },
         {
           "date": "2026-05-05",
           "close": 408.9297
@@ -22495,6 +22611,10 @@
         {
           "date": "2026-12-18",
           "close": 452.15
+        },
+        {
+          "date": "2026-12-21",
+          "close": 458.76
         }
       ]
     },
@@ -22504,27 +22624,23 @@
       "en": "Amazon",
       "market": "US",
       "group": "",
-      "price": 269.1053,
-      "prev_close": 264.38,
-      "as_of": "2026-12-18",
+      "price": 269.68,
+      "prev_close": 269.62,
+      "as_of": "2026-12-21",
       "price_kind": "live",
-      "price_time": "2026-12-22T00:59:00Z",
-      "sigma": 0.287038,
+      "price_time": "2026-12-22T11:40:00Z",
+      "sigma": 0.285493,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2027-01-22 行权价 270 平值隐含波动率（用买卖中间价、利率按 0 反推）",
-      "iv": 0.287038,
+      "sigma_note": "期权链 2027-01-22 行权价 270 平值隐含波动率（用最新价、利率按 0 反推）",
+      "iv": 0.285493,
       "iv_expiry": "2027-01-22",
       "iv_strike": 270.0,
-      "rv90": 0.328392,
+      "rv90": 0.32976,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-05-04",
-          "close": 272.05
-        },
         {
           "date": "2026-05-05",
           "close": 273.55
@@ -23160,6 +23276,10 @@
         {
           "date": "2026-12-18",
           "close": 264.38
+        },
+        {
+          "date": "2026-12-21",
+          "close": 269.62
         }
       ]
     },
@@ -23169,27 +23289,23 @@
       "en": "Meta Platforms Facebook",
       "market": "US",
       "group": "",
-      "price": 723.34,
-      "prev_close": 712.46,
-      "as_of": "2026-12-18",
+      "price": 726.43,
+      "prev_close": 722.49,
+      "as_of": "2026-12-21",
       "price_kind": "live",
-      "price_time": "2026-12-22T00:59:00Z",
-      "sigma": 0.354011,
+      "price_time": "2026-12-22T11:40:27Z",
+      "sigma": 0.357789,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2027-01-22 行权价 725 平值隐含波动率（用买卖中间价、利率按 0 反推）",
-      "iv": 0.354011,
+      "sigma_note": "期权链 2027-01-22 行权价 725 平值隐含波动率（用最新价、利率按 0 反推）",
+      "iv": 0.357789,
       "iv_expiry": "2027-01-22",
       "iv_strike": 725.0,
-      "rv90": 0.453227,
+      "rv90": 0.451668,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-05-04",
-          "close": 608.8984
-        },
         {
           "date": "2026-05-05",
           "close": 603.4619
@@ -23252,7 +23368,7 @@
         },
         {
           "date": "2026-05-27",
-          "close": 633.6868
+          "close": 633.6869
         },
         {
           "date": "2026-05-28",
@@ -23276,7 +23392,7 @@
         },
         {
           "date": "2026-06-04",
-          "close": 626.0159
+          "close": 626.016
         },
         {
           "date": "2026-06-05",
@@ -23292,11 +23408,11 @@
         },
         {
           "date": "2026-06-10",
-          "close": 569.566
+          "close": 569.5661
         },
         {
           "date": "2026-06-11",
-          "close": 567.0224
+          "close": 567.0223
         },
         {
           "date": "2026-06-12",
@@ -23825,6 +23941,10 @@
         {
           "date": "2026-12-18",
           "close": 712.46
+        },
+        {
+          "date": "2026-12-21",
+          "close": 722.49
         }
       ]
     },
@@ -23834,27 +23954,23 @@
       "en": "Alphabet Google",
       "market": "US",
       "group": "",
-      "price": 290.7102,
-      "prev_close": 282.49,
-      "as_of": "2026-12-18",
+      "price": 287.85,
+      "prev_close": 290.16,
+      "as_of": "2026-12-21",
       "price_kind": "live",
-      "price_time": "2026-12-22T00:59:00Z",
-      "sigma": 0.322898,
+      "price_time": "2026-12-22T11:40:13Z",
+      "sigma": 0.328967,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2027-01-22 行权价 290 平值隐含波动率（用买卖中间价、利率按 0 反推）",
-      "iv": 0.322898,
+      "sigma_note": "期权链 2027-01-22 行权价 290 平值隐含波动率（用最新价、利率按 0 反推）",
+      "iv": 0.328967,
       "iv_expiry": "2027-01-22",
       "iv_strike": 290.0,
-      "rv90": 0.379634,
+      "rv90": 0.382336,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-05-04",
-          "close": 382.4801
-        },
         {
           "date": "2026-05-05",
           "close": 387.6497
@@ -24490,6 +24606,10 @@
         {
           "date": "2026-12-18",
           "close": 282.49
+        },
+        {
+          "date": "2026-12-21",
+          "close": 290.16
         }
       ]
     },
@@ -24499,27 +24619,23 @@
       "en": "AMD Advanced Micro Devices",
       "market": "US",
       "group": "",
-      "price": 499.4,
-      "prev_close": 512.84,
-      "as_of": "2026-12-18",
+      "price": 478.21,
+      "prev_close": 504.94,
+      "as_of": "2026-12-21",
       "price_kind": "live",
-      "price_time": "2026-12-22T00:59:00Z",
-      "sigma": 0.583137,
+      "price_time": "2026-12-22T11:41:10Z",
+      "sigma": 0.648454,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2027-01-22 行权价 500 平值隐含波动率（用买卖中间价、利率按 0 反推）",
-      "iv": 0.583137,
+      "sigma_note": "期权链 2027-01-22 行权价 480 平值隐含波动率（用最新价、利率按 0 反推）",
+      "iv": 0.648454,
       "iv_expiry": "2027-01-22",
-      "iv_strike": 500.0,
-      "rv90": 0.864518,
+      "iv_strike": 480.0,
+      "rv90": 0.864943,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-05-04",
-          "close": 341.54
-        },
         {
           "date": "2026-05-05",
           "close": 355.26
@@ -25155,6 +25271,10 @@
         {
           "date": "2026-12-18",
           "close": 512.84
+        },
+        {
+          "date": "2026-12-21",
+          "close": 504.94
         }
       ]
     },
@@ -25164,27 +25284,23 @@
       "en": "Alibaba",
       "market": "US",
       "group": "ADR",
-      "price": 84.85,
-      "prev_close": 83.64,
-      "as_of": "2026-12-18",
+      "price": 83.1,
+      "prev_close": 84.72,
+      "as_of": "2026-12-21",
       "price_kind": "live",
-      "price_time": "2026-12-22T00:59:00Z",
-      "sigma": 0.383749,
+      "price_time": "2026-12-22T11:38:34Z",
+      "sigma": 0.452405,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2027-01-22 行权价 85 平值隐含波动率（用买卖中间价、利率按 0 反推）",
-      "iv": 0.383749,
+      "sigma_note": "期权链 2027-01-22 行权价 83 平值隐含波动率（用最新价、利率按 0 反推）",
+      "iv": 0.452405,
       "iv_expiry": "2027-01-22",
-      "iv_strike": 85.0,
-      "rv90": 0.391066,
+      "iv_strike": 83.0,
+      "rv90": 0.390609,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-05-04",
-          "close": 132.0572
-        },
         {
           "date": "2026-05-05",
           "close": 131.0564
@@ -25820,6 +25936,10 @@
         {
           "date": "2026-12-18",
           "close": 83.64
+        },
+        {
+          "date": "2026-12-21",
+          "close": 84.72
         }
       ]
     },
@@ -25829,27 +25949,23 @@
       "en": "PDD Holdings Pinduoduo Temu",
       "market": "US",
       "group": "ADR",
-      "price": 87.61,
-      "prev_close": 87.51,
-      "as_of": "2026-12-18",
+      "price": 87.28,
+      "prev_close": 87.74,
+      "as_of": "2026-12-21",
       "price_kind": "live",
-      "price_time": "2026-12-22T00:53:00Z",
-      "sigma": 0.304364,
+      "price_time": "2026-12-22T11:39:39Z",
+      "sigma": 0.315777,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2027-01-22 行权价 88 平值隐含波动率（用买卖中间价、利率按 0 反推）",
-      "iv": 0.304364,
+      "sigma_note": "期权链 2027-01-22 行权价 87 平值隐含波动率（用最新价、利率按 0 反推）",
+      "iv": 0.315777,
       "iv_expiry": "2027-01-22",
-      "iv_strike": 88.0,
-      "rv90": 0.35583,
+      "iv_strike": 87.0,
+      "rv90": 0.342975,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-05-04",
-          "close": 97.79
-        },
         {
           "date": "2026-05-05",
           "close": 96.75
@@ -26485,6 +26601,10 @@
         {
           "date": "2026-12-18",
           "close": 87.51
+        },
+        {
+          "date": "2026-12-21",
+          "close": 87.74
         }
       ]
     },
@@ -26494,27 +26614,23 @@
       "en": "JD.com",
       "market": "US",
       "group": "ADR",
-      "price": 26.28,
-      "prev_close": 26.27,
-      "as_of": "2026-12-18",
+      "price": 26.43,
+      "prev_close": 26.25,
+      "as_of": "2026-12-21",
       "price_kind": "live",
-      "price_time": "2026-12-22T00:28:03Z",
-      "sigma": 0.267238,
+      "price_time": "2026-12-22T11:33:26Z",
+      "sigma": 0.34494,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2027-01-22 行权价 26 平值隐含波动率（用买卖中间价、利率按 0 反推）",
-      "iv": 0.267238,
+      "sigma_note": "期权链 2027-01-22 行权价 26 平值隐含波动率（用最新价、利率按 0 反推）",
+      "iv": 0.34494,
       "iv_expiry": "2027-01-22",
       "iv_strike": 26.0,
-      "rv90": 0.313723,
+      "rv90": 0.287777,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-05-04",
-          "close": 30.04
-        },
         {
           "date": "2026-05-05",
           "close": 29.68
@@ -27150,6 +27266,10 @@
         {
           "date": "2026-12-18",
           "close": 26.27
+        },
+        {
+          "date": "2026-12-21",
+          "close": 26.25
         }
       ]
     },
@@ -27159,27 +27279,23 @@
       "en": "Baidu",
       "market": "US",
       "group": "ADR",
-      "price": 63.26,
-      "prev_close": 62.15,
-      "as_of": "2026-12-18",
+      "price": 62.82,
+      "prev_close": 63.15,
+      "as_of": "2026-12-21",
       "price_kind": "live",
-      "price_time": "2026-12-21T23:04:00Z",
-      "sigma": 0.421024,
+      "price_time": "2026-12-22T11:04:00Z",
+      "sigma": 0.454827,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2027-01-22 行权价 63 平值隐含波动率（用买卖中间价、利率按 0 反推）",
-      "iv": 0.421024,
+      "sigma_note": "期权链 2027-01-22 行权价 63 平值隐含波动率（用最新价、利率按 0 反推）",
+      "iv": 0.454827,
       "iv_expiry": "2027-01-22",
       "iv_strike": 63.0,
-      "rv90": 0.435053,
+      "rv90": 0.436522,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-05-04",
-          "close": 127.48
-        },
         {
           "date": "2026-05-05",
           "close": 126.24
@@ -27815,6 +27931,10 @@
         {
           "date": "2026-12-18",
           "close": 62.15
+        },
+        {
+          "date": "2026-12-21",
+          "close": 63.15
         }
       ]
     },
@@ -27824,27 +27944,23 @@
       "en": "NIO",
       "market": "US",
       "group": "ADR",
-      "price": 2.76,
-      "prev_close": 2.67,
-      "as_of": "2026-12-18",
+      "price": 2.7,
+      "prev_close": 2.75,
+      "as_of": "2026-12-21",
       "price_kind": "live",
-      "price_time": "2026-12-22T00:59:00Z",
-      "sigma": 0.598422,
+      "price_time": "2026-12-22T11:22:37Z",
+      "sigma": 0.676118,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2027-01-22 行权价 3 平值隐含波动率（用买卖中间价、利率按 0 反推）",
-      "iv": 0.598422,
+      "sigma_note": "期权链 2027-01-22 行权价 2.5 平值隐含波动率（用最新价、利率按 0 反推）",
+      "iv": 0.676118,
       "iv_expiry": "2027-01-22",
-      "iv_strike": 3.0,
-      "rv90": 0.51084,
+      "iv_strike": 2.5,
+      "rv90": 0.514236,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-05-04",
-          "close": 6.07
-        },
         {
           "date": "2026-05-05",
           "close": 5.9
@@ -28480,6 +28596,10 @@
         {
           "date": "2026-12-18",
           "close": 2.67
+        },
+        {
+          "date": "2026-12-21",
+          "close": 2.75
         }
       ]
     },
@@ -28489,27 +28609,23 @@
       "en": "Li Auto",
       "market": "US",
       "group": "ADR",
-      "price": 12.19,
-      "prev_close": 11.68,
-      "as_of": "2026-12-18",
+      "price": 12.15,
+      "prev_close": 12.24,
+      "as_of": "2026-12-21",
       "price_kind": "live",
-      "price_time": "2026-12-22T00:54:00Z",
-      "sigma": 0.520399,
+      "price_time": "2026-12-22T11:08:00Z",
+      "sigma": 0.299805,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2027-01-22 行权价 12 平值隐含波动率（用买卖中间价、利率按 0 反推）",
-      "iv": 0.520399,
+      "sigma_note": "期权链 2027-01-22 行权价 12 平值隐含波动率（用最新价、利率按 0 反推）",
+      "iv": 0.299805,
       "iv_expiry": "2027-01-22",
       "iv_strike": 12.0,
-      "rv90": 0.467297,
+      "rv90": 0.473255,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-05-04",
-          "close": 17.88
-        },
         {
           "date": "2026-05-05",
           "close": 17.78
@@ -29145,6 +29261,10 @@
         {
           "date": "2026-12-18",
           "close": 11.68
+        },
+        {
+          "date": "2026-12-21",
+          "close": 12.24
         }
       ]
     },
@@ -29154,27 +29274,23 @@
       "en": "XPeng",
       "market": "US",
       "group": "ADR",
-      "price": 10.1051,
-      "prev_close": 9.35,
-      "as_of": "2026-12-18",
+      "price": 9.9,
+      "prev_close": 10.08,
+      "as_of": "2026-12-21",
       "price_kind": "live",
-      "price_time": "2026-12-22T00:59:00Z",
-      "sigma": 0.570614,
+      "price_time": "2026-12-22T11:34:35Z",
+      "sigma": 0.657072,
       "sigma_source": "iv",
       "sigma_label": "隐含波动率",
-      "sigma_note": "期权链 2027-01-22 行权价 10 平值隐含波动率（用买卖中间价、利率按 0 反推）",
-      "iv": 0.570614,
+      "sigma_note": "期权链 2027-01-22 行权价 10 平值隐含波动率（用最新价、利率按 0 反推）",
+      "iv": 0.657072,
       "iv_expiry": "2027-01-22",
       "iv_strike": 10.0,
-      "rv90": 0.548163,
+      "rv90": 0.563334,
       "rv_window": 90,
       "warning": null,
       "stale": false,
       "history": [
-        {
-          "date": "2026-05-04",
-          "close": 15.98
-        },
         {
           "date": "2026-05-05",
           "close": 15.82
@@ -29810,6 +29926,10 @@
         {
           "date": "2026-12-18",
           "close": 9.35
+        },
+        {
+          "date": "2026-12-21",
+          "close": 10.08
         }
       ]
     }
