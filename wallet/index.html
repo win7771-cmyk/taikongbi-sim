@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0f172a">
+<title>期权币钱包 · 测试网演示</title>
+<link rel="icon" href="../favicon.svg">
+<link rel="stylesheet" href="wallet.css?v=2">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">OP</span><div><b>期权币钱包</b><small>OPTION COIN · OPTC</small></div></div>
+  <span class="net">BSC 测试网</span>
+</header>
+<div class="demo-bar">测试网演示，不涉及真实资金；B币、A币余额来自演示账本</div>
+<main id="app"><div class="card center"><div class="spin"></div><p>加载中…</p></div></main>
+<div id="toast" class="toast" hidden></div>
+<script src="../js/config.js?v=wallet1"></script>
+<script>
+  // 钱包提供方：builtin = 本演示自建的内置钱包（Supabase 邮箱登录 + Edge Function 生成并加密保管私钥）
+  // 拿到 Privy App ID 后填 privyAppId，并把 provider 改成 "privy"（见 README）。
+  window.OPTC_WALLET_CONFIG = { provider: "builtin", privyAppId: "", chainId: 97,
+    rpc: "https://bsc-testnet-rpc.publicnode.com", explorer: "https://testnet.bscscan.com" };
+</script>
+<script src="../vendor/supabase.js"></script>
+<script src="wallet.js?v=2"></script>
+</body>
+</html>
